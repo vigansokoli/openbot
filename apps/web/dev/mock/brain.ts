@@ -828,6 +828,43 @@ export class MockBrain {
         inputEntryId,
       )
     }
+    if (/\bvote\b/.test(lower)) {
+      return this.startTurn(
+        conversationId,
+        botId,
+        "user",
+        async (turn, signal) => {
+          await this.wait(700, signal)
+          await this.stream(turn, "Here are today's stories. Vote on the ones you care about.", signal)
+          const requestId = this.id("req")
+          const rows = Array.from({ length: 30 }, (_, i) => ({
+            id: `r${i + 1}`,
+            title: `Story ${i + 1}: a tiny Rust database`,
+            ...(i % 3 === 2
+              ? {}
+              : { gist: "Embeddable KV store, 40KB, no deps. Comments are split on long-term maintenance." }),
+            links: [
+              { label: "Article", url: "https://example.com/article" },
+              { label: "HN", url: "https://news.ycombinator.com/" },
+            ],
+          }))
+          const { request, entry } = this.request({
+            conversationId,
+            botId,
+            turnId: turn.id,
+            kind: "question",
+            title: "HN digest",
+            card: { type: "vote-list", requestId: requestId as RequestId, title: "HN digest", rows },
+            capability: { type: "answers", questions: [] },
+            blocking: false,
+            at: this.now(),
+          })
+          this.put(entry)
+          this.putRequest(request)
+        },
+        inputEntryId,
+      )
+    }
     if (/\b(choose|pick|which|options?|ask me)\b/.test(lower)) {
       return this.startTurn(
         conversationId,

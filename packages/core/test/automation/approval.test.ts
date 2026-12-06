@@ -943,6 +943,255 @@ describe("ApprovalService async tools (D3.3)", () => {
   })
 })
 
+describe("ApprovalService ask_votes", () => {
+  const claims = makeClaims({ botId: BOT_A.id, conversationId: GROUP.id })
+  const row = (i: number, extra: Record<string, unknown> = {}) => ({
+    id: `r${i}`,
+    title: `Story ${i}`,
+    links: [] as ReadonlyArray<{ label: string; url: string }>,
+    ...extra,
+  })
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i + 1))
+  const nextDelivery = Effect.flatMap(ApprovalService, (approvals) =>
+    Stream.runHead(approvals.asyncAnswers).pipe(
+      Effect.map(Option.getOrThrow),
+      Effect.forkChild({ startImmediately: true }),
+    ),
+  )
+
+  test("returns pending immediately, is idempotent on the call id, and posts a vote-list card", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        const approvals = yield* ApprovalService
+        const input = {
+          title: "HN digest",
+          rows: [row(1, { gist: "Why", links: [{ label: "Article", url: "https://example.com/a" }] }), row(2)],
+        }
+        const receipt = yield* approvals.askVotes({ claims, callId: "v-1" }, input)
+        const again = yield* approvals.askVotes({ claims, callId: "v-1" }, input)
+        const request = yield* firstPending
+        return { receipt, again, request, card: yield* entry(request.cardEntryId) }
+      }),
+      layer(),
+    )
+    expect(out.receipt.status).toBe("pending")
+    expect(out.again).toEqual(out.receipt)
+    expect(out.request).toMatchObject({
+      kind: "question",
+      blocking: false,
+      title: "HN digest · 2 items",
+      subject: { toolName: "ask_votes" },
+      source: { origin: "openbot", method: "ask_votes", nativeRequestId: "v-1" },
+    })
+    const capability = out.request.responseCapability as any
+    expect(capability.type).toBe("answers")
+    expect(capability.questions.map((q: any) => [q.id, q.prompt, q.options.map((o: any) => o.label)])).toEqual([
+      ["r1", "Story 1", ["up", "down", "neutral"]],
+      ["r2", "Story 2", ["up", "down", "neutral"]],
+    ])
+    expect(JSON.stringify(out.card)).toContain('"type":"vote-list"')
+    expect(JSON.stringify(out.card)).toContain("https://example.com/a")
+  })
+
+  test("defaults the title to 'Vote on N items'", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        yield* (yield* ApprovalService).askVotes({ claims }, { rows: rows(3) })
+        return yield* firstPending
+      }),
+      layer(),
+    )
+    expect(out.title).toBe("Vote on 3 items")
+  })
+
+  test("a given title gets the item count appended", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        yield* (yield* ApprovalService).askVotes({ claims }, { title: "HN digest", rows: rows(30) })
+        return yield* firstPending
+      }),
+      layer(),
+    )
+    expect(out.title).toBe("HN digest · 30 items")
+  })
+
+  test("refuses bad lists and accepts exactly 50 rows with http and https links", async () => {
+    const ok = [
+      { label: "a", url: "http://example.com/x" },
+      { label: "b", url: "https://example.com/y?q=1" },
+    ]
+    const bad: Array<[string, { rows: ReadonlyArray<any> }]> = [
+      ["0 rows", { rows: [] }],
+      ["51 rows", { rows: rows(51) }],
+      ["duplicate ids", { rows: [row(1), row(1)] }],
+      ["empty id", { rows: [row(1, { id: "" })] }],
+      ["empty title", { rows: [row(1, { title: "  " })] }],
+      ["long title", { rows: [row(1, { title: "x".repeat(301) })] }],
+      ["long gist", { rows: [row(1, { gist: "x".repeat(1001) })] }],
+      ["5 links", { rows: [row(1, { links: Array.from({ length: 5 }, () => ok[0]) })] }],
+      ["long label", { rows: [row(1, { links: [{ label: "x".repeat(41), url: "https://e.com" }] })] }],
+      ["empty label", { rows: [row(1, { links: [{ label: "", url: "https://e.com" }] })] }],
+      ["javascript:", { rows: [row(1, { links: [{ label: "x", url: "javascript:alert(1)" }] })] }],
+      ["data:", { rows: [row(1, { links: [{ label: "x", url: "data:text/html,hi" }] })] }],
+      ["file:", { rows: [row(1, { links: [{ label: "x", url: "file:///etc/passwd" }] })] }],
+      ["not a url", { rows: [row(1, { links: [{ label: "x", url: "nope" }] })] }],
+      ["credentials", { rows: [row(1, { links: [{ label: "x", url: "https://u:p@example.com" }] })] }],
+      ["long url", { rows: [row(1, { links: [{ label: "x", url: "https://e.com/" + "a".repeat(2000) }] })] }],
+    ]
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        const approvals = yield* ApprovalService
+        const refused: Array<string> = []
+        for (const [name, input] of bad) {
+          const exit = yield* Effect.exit(approvals.askVotes({ claims }, input))
+          if (!Exit.isFailure(exit)) refused.push(`${name}: accepted`)
+        }
+        const fifty = yield* approvals.askVotes(
+          { claims },
+          { rows: Array.from({ length: 50 }, (_, i) => row(i + 1, { links: ok })) },
+        )
+        return { refused, fifty }
+      }),
+      layer(),
+    )
+    expect(out.refused).toEqual([])
+    expect(out.fifty.status).toBe("pending")
+  })
+
+  test("answering: all rows resolve, missing rows become neutral, other values are invalid, and the bot gets a grouped message", async () => {
+    const votesIn = Array.from({ length: 10 }, (_, i) => row(i + 1))
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        const approvals = yield* ApprovalService
+        const delivery = yield* nextDelivery
+        const receipt = yield* approvals.askVotes({ claims }, { title: "HN digest", rows: votesIn })
+        const badValue = yield* approvals
+          .respond({ requestId: receipt.requestId, response: { type: "answers", answers: { r1: ["maybe"] } } })
+          .pipe(Effect.flip)
+        const resolved = yield* approvals.respond({
+          requestId: receipt.requestId,
+          // r1,r5,r9 up; r2,r7 down; the rest are missing (= neutral)
+          response: {
+            type: "answers",
+            answers: { r1: ["up"], r5: ["up"], r9: ["up"], r2: ["down"], r7: ["down"] },
+          },
+        })
+        return { badValue, resolved, text: (yield* Fiber.join(delivery)).text }
+      }),
+      layer(),
+    )
+    expect(out.badValue._tag).toBe("InvalidInput")
+    expect(out.resolved.status).toBe("resolved")
+    expect((out.resolved.response as any).answers.r3).toEqual(["neutral"])
+    expect(out.text).toBe(
+      [
+        'The user voted on your list "HN digest · 10 items":',
+        "Up (3):",
+        "- 1. Story 1",
+        "- 5. Story 5",
+        "- 9. Story 9",
+        "Down (2):",
+        "- 2. Story 2",
+        "- 7. Story 7",
+        "Neutral: 5 (no vote)",
+      ].join("\n"),
+    )
+  })
+
+  test("grouped message: zero up, row id shown when it differs, long titles truncated", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        const approvals = yield* ApprovalService
+        const delivery = yield* nextDelivery
+        const receipt = yield* approvals.askVotes(
+          { claims },
+          { title: "List", rows: [row(1), { id: "abc", title: "L".repeat(300), links: [] }] },
+        )
+        yield* approvals.respond({
+          requestId: receipt.requestId,
+          response: { type: "answers", answers: { r1: ["neutral"], abc: ["down"] } },
+        })
+        return (yield* Fiber.join(delivery)).text
+      }),
+      layer(),
+    )
+    const lines = out.split("\n")
+    expect(lines).toContain("Up (0): none")
+    expect(lines).toContain("Down (1):")
+    expect(lines.find((l) => l.startsWith("- 2 [id: abc]. "))!.length).toBeLessThan(150)
+    expect(lines).toContain("Neutral: 1 (no vote)")
+  })
+
+  test("never expires: no expiresAt, still pending a day later, answerable then, and delivered to the conversation", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        const approvals = yield* ApprovalService
+        const delivery = yield* nextDelivery
+        const receipt = yield* approvals.askVotes({ claims }, { title: "HN", rows: rows(2) })
+        const request = yield* firstPending
+        yield* advance("24 hours")
+        const later = Option.getOrThrow(yield* Effect.flatMap(RequestRepo, (r) => r.get(receipt.requestId)))
+        yield* approvals.respond({
+          requestId: receipt.requestId,
+          response: { type: "answers", answers: { r1: ["up"], r2: ["down"] } },
+        })
+        const sent = yield* Fiber.join(delivery)
+        return { request, later, sent }
+      }),
+      layer(),
+    )
+    expect(out.request.expiresAt).toBeUndefined()
+    expect(out.later.status).toBe("pending")
+    expect(out.sent).toMatchObject({ conversationId: GROUP.id, botId: BOT_A.id })
+    expect(out.sent.text).toContain("Up (1):")
+  })
+
+  test("other async cards keep the expiry; cancelPending exceptTools spares a vote list", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        const approvals = yield* ApprovalService
+        yield* approvals.askVotes({ claims }, { rows: rows(2) })
+        yield* approvals.askUser({ claims, callId: "q" }, { questions: question.questions })
+        const count = yield* approvals.cancelPending({
+          conversationId: GROUP.id,
+          kinds: ["question"],
+          asyncOnly: true,
+          exceptTools: ["ask_votes"],
+          reason: "answered-in-chat",
+        })
+        const open = yield* pendingRequests
+        return { count, open }
+      }),
+      layer(),
+    )
+    expect(out.count).toBe(1)
+    expect(out.open.map((r) => r.subject.toolName)).toEqual(["ask_votes"])
+  })
+
+  test("dismiss produces the generic dismissed message", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        yield* seed
+        const approvals = yield* ApprovalService
+        const delivery = yield* nextDelivery
+        const receipt = yield* approvals.askVotes({ claims }, { title: "List", rows: rows(2) })
+        yield* approvals.respond({ requestId: receipt.requestId, response: { type: "dismiss" } })
+        return (yield* Fiber.join(delivery)).text
+      }),
+      layer(),
+    )
+    expect(out).toContain('The user dismissed your request "List · 2 items" without answering.')
+  })
+})
+
 describe("ApprovalService hand-offs (request_takeover, D1.7)", () => {
   const claims = makeClaims({ botId: BOT_A.id, conversationId: DM_A.id })
   const nextAnswer = Effect.flatMap(ApprovalService, (approvals) =>

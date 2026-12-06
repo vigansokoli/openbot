@@ -12,6 +12,8 @@ import {
   KeyRound,
   Monitor,
   ShieldCheck,
+  ThumbsDown,
+  ThumbsUp,
   TriangleAlert,
 } from "lucide-react"
 import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from "react"
@@ -88,6 +90,8 @@ export function CardView(props: CardViewProps): ReactNode {
       return <ApprovalCard {...props} card={card} />
     case "question":
       return <QuestionCard {...props} card={card} />
+    case "vote-list":
+      return <VoteListCard {...props} card={card} />
     case "form":
       return <FormCard {...props} card={card} />
     case "secret-request":
@@ -545,6 +549,173 @@ function QuestionCard({
           </PillButton>
         </CardActions>
       )}
+    </Card>
+  )
+}
+
+// ------------------------------------------------------------------------------------------ vote list
+
+type VoteListModel = Extract<CardModel, { type: "vote-list" }>
+type Vote = "up" | "down"
+
+/** Links come from the bot (or an old stored card): only http(s) ones are shown. */
+const webLinks = (links: VoteListModel["rows"][number]["links"]) =>
+  links.filter((link) => {
+    try {
+      const protocol = new URL(link.url).protocol
+      return protocol === "http:" || protocol === "https:"
+    } catch {
+      return false
+    }
+  })
+
+function VoteButton({
+  vote,
+  selected,
+  disabled,
+  onClick,
+}: {
+  readonly vote: Vote
+  readonly selected: boolean
+  readonly disabled: boolean
+  readonly onClick: () => void
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      aria-label={vote === "up" ? "Up" : "Down"}
+      aria-pressed={selected}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "inline-flex size-8 items-center justify-center rounded-lg transition-colors duration-100 enabled:hover:bg-secondary",
+        selected ? (vote === "up" ? "text-success-fg" : "text-danger-fg") : "text-icon-secondary",
+        selected && "[&_svg]:fill-current",
+      )}
+    >
+      <Icon icon={vote === "up" ? ThumbsUp : ThumbsDown} size="md" />
+    </button>
+  )
+}
+
+function VoteListCard({
+  card,
+  state,
+  request,
+  className,
+}: CardViewProps & { readonly card: VoteListModel }): ReactNode {
+  const status = statusOf(state, request)
+  const response = responseOf(state, request)
+  const { respond, busy } = useRespond(request?.id ?? card.requestId)
+  const rows = card.rows
+  const [votes, setVotes] = useState<Record<string, Vote>>({})
+  const answerable = status === "pending" && (request !== undefined || card.requestId !== undefined)
+  const resolved = status === "resolved" && response?.type === "answers"
+  const shown = (id: string): Vote | undefined => {
+    if (!resolved) return votes[id]
+    const answer = response.answers[id]?.[0]
+    return answer === "up" || answer === "down" ? answer : undefined
+  }
+  const count = `${rows.length} ${rows.length === 1 ? "item" : "items"}`
+  const ups = rows.filter((r) => shown(r.id) === "up").length
+  const downs = rows.filter((r) => shown(r.id) === "down").length
+  // resolved but nothing readable stored: show it as closed, not as live controls without a Send
+  const unreadable = status === "resolved" && !resolved
+  const dimmed = status === "dismissed" || status === "expired" || status === "cancelled" || unreadable
+  const locked = !answerable || busy !== null
+
+  const toggle = (id: string, vote: Vote) =>
+    setVotes((current) => {
+      const { [id]: existing, ...rest } = current
+      return existing === vote ? rest : { ...rest, [id]: vote }
+    })
+
+  return (
+    <Card
+      className={cn("max-w-[min(90%,640px)]", dimmed && "opacity-60", className)}
+      data-card="vote-list"
+      data-status={status}
+    >
+      <CardHeader
+        title={card.title ? `${card.title} · ${count}` : `Vote on ${count}`}
+        subtitle={`${ups + downs} voted`}
+        status={
+          status === "expired" ? (
+            <StatusPill dot>Expired</StatusPill>
+          ) : dimmed ? (
+            <StatusPill>{unreadable ? "No votes recorded" : (state.detail ?? "Skipped")}</StatusPill>
+          ) : undefined
+        }
+        {...(answerable
+          ? { onClose: () => void respond({ type: "dismiss" }, "dismiss"), closeLabel: "Skip votes" }
+          : {})}
+      />
+      <Sheet className="max-h-[70vh] overflow-y-auto">
+        {rows.map((row, i) => {
+          const links = webLinks(row.links)
+          return (
+            <div key={row.id} className="flex gap-2.5 px-3 py-2.5">
+              <span className="w-5 shrink-0 pt-0.5 text-end text-sm text-fg-secondary">{i + 1}</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="font-semibold">{row.title}</span>
+                {row.gist && <span className="text-sm text-fg-secondary">{row.gist}</span>}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex flex-wrap gap-x-3 text-sm text-fg-secondary">
+                    {links.map((link) => (
+                      <a
+                        key={`${link.label}|${link.url}`}
+                        href={link.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="underline underline-offset-2 hover:text-fg"
+                      >
+                        {link.label}
+                      </a>
+                    ))}
+                  </span>
+                  <span className="flex shrink-0 gap-1">
+                    {(["up", "down"] as const).map((vote) => (
+                      <VoteButton
+                        key={vote}
+                        vote={vote}
+                        selected={shown(row.id) === vote}
+                        disabled={locked}
+                        onClick={() => toggle(row.id, vote)}
+                      />
+                    ))}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </Sheet>
+      <CardActions className="justify-between">
+        <span className="flex items-center gap-3 text-sm text-fg-secondary">
+          <span className="inline-flex items-center gap-1">
+            <Icon icon={ThumbsUp} size="sm" /> {ups}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Icon icon={ThumbsDown} size="sm" /> {downs}
+          </span>
+          <span>neutral {rows.length - ups - downs}</span>
+        </span>
+        {answerable && (
+          <PillButton
+            variant="primary"
+            size="card"
+            loading={busy === "respond"}
+            onClick={() =>
+              void respond({
+                type: "answers",
+                answers: Object.fromEntries(rows.map((r) => [r.id, [votes[r.id] ?? "neutral"]])),
+              })
+            }
+          >
+            Send
+          </PillButton>
+        )}
+      </CardActions>
     </Card>
   )
 }

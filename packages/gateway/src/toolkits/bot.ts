@@ -32,6 +32,7 @@ import {
 import {
   type CurrentProfile,
   ApprovalService,
+  VOTE_LIMITS,
   BotService,
   botActor,
   DataDir,
@@ -556,7 +557,7 @@ const moveBotToSection = defineTool({
 
 // ============================================================================ questions & approvals (D3.3)
 
-/** Appended to every async ask (`ask_user`, `request_approval`, `request_takeover`). */
+/** Appended to every async ask (`ask_user`, `ask_votes`, `request_approval`, `request_takeover`). */
 export const PENDING_HINT =
   "Do not wait for it: end your turn now. The owner already sees the card, so do not announce or repeat it; with nothing else to add, reply exactly NO_REPLY. The answer will arrive as a new message in this conversation."
 
@@ -609,6 +610,52 @@ const askUser = defineTool({
         ),
       )
       const receipt = yield* approvals.askUser(ctx.tool, { title: args.title, questions })
+      return textResult(`status: pending\nrequestId: ${receipt.requestId}\n${PENDING_HINT}`)
+    }),
+})
+
+const askVotes = defineTool({
+  name: "ask_votes",
+  toolset: "bot",
+  description:
+    "Show the owner a list of items, each with an up/down vote, and one Send button. Returns immediately with status pending; the votes arrive later as a new message. End your turn after calling it.",
+  params: p.params({
+    title: p.optional(p.string("Short card title.")),
+    rows: p.array(
+      p.object({
+        id: p.optional(p.text("Stable id for the vote (default r1, r2, …; must be unique).")),
+        title: p.string("The item.", { minLength: 1, maxLength: VOTE_LIMITS.titleChars }),
+        gist: p.optional(p.string("One to three sentences on why it matters.", { maxLength: VOTE_LIMITS.gistChars })),
+        links: p.optional(
+          p.array(
+            p.object({
+              label: p.string("Link text.", { minLength: 1, maxLength: VOTE_LIMITS.labelChars }),
+              url: p.string("An http(s) URL.", { minLength: 1, maxLength: VOTE_LIMITS.urlChars }),
+            }),
+            "Links for the item (at most 4, http(s) only).",
+            { maxItems: VOTE_LIMITS.links },
+          ),
+        ),
+      }),
+      "The items (1 to 50).",
+      { minItems: 1, maxItems: VOTE_LIMITS.rows },
+    ),
+  }),
+  annotations: { title: "Ask for votes", destructiveHint: false, openWorldHint: false },
+  // A background task cannot ask (D5.7), like `ask_user`.
+  available: notInTask,
+  handler: (args, ctx) =>
+    Effect.gen(function* () {
+      const approvals = yield* ApprovalService
+      const receipt = yield* approvals.askVotes(ctx.tool, {
+        title: args.title,
+        rows: args.rows.map((row, i) => ({
+          id: row.id ?? `r${i + 1}`,
+          title: row.title,
+          ...(row.gist === undefined ? {} : { gist: row.gist }),
+          links: row.links ?? [],
+        })),
+      })
       return textResult(`status: pending\nrequestId: ${receipt.requestId}\n${PENDING_HINT}`)
     }),
 })
@@ -1344,6 +1391,7 @@ export const BotToolkit: ReadonlyArray<AnyTool<BotToolkitServices>> = [
   deleteSection,
   moveBotToSection,
   askUser,
+  askVotes,
   requestApproval,
   notifyUser,
   sendFile,

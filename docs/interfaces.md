@@ -305,7 +305,7 @@ workspacePathFor({node, botId, dataDir}): string                // local → <da
 ```ts
 McpClaims = { botId, conversationId, sessionKey, toolsets: Toolset[], hostNodeId, workspacePath, boundNodeIds, taskId? }   // Schema
 // taskId: the token of a background task's own session (D5.7): conversationId stays its origin (no
-// current-turn lookup), ToolContext.taskId is set, and task tools / ask_user / request_approval are not offered
+// current-turn lookup), ToolContext.taskId is set, and task tools / ask_user / ask_votes / request_approval are not offered
 // minted once per bot session with the bot's HOME conversation (DM); per tool call the gateway substitutes the
 // conversation of the bot's running turn (Orchestrator.activeTurn(botId)) into conversationId/sessionKey (§8.1)
 interface McpBinding { name: "openbot"; url; headers }          // token in headers, never argv
@@ -489,34 +489,35 @@ AttachmentService    upload({name, mime, bytes}): Attachment ! InvalidInput; get
 
 Gateway bot tools map onto these methods:
 
-| Tool                             | Method                                                                                                                                                                   |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `message_bot`                    | `Messaging.messageBot`                                                                                                                                                   |
-| `post_to_group`                  | `Messaging.postToGroup`                                                                                                                                                  |
-| `handoff_task`                   | `Messaging.handoffTask`                                                                                                                                                  |
-| `react`                          | `Messaging.react`                                                                                                                                                        |
-| `list_bots`                      | `BotService.list`                                                                                                                                                        |
-| `ask_user`                       | `ApprovalService.askUser`                                                                                                                                                |
-| `request_approval`               | `ApprovalService.requestApproval`                                                                                                                                        |
-| `request_takeover`               | `ApprovalService.requestTakeover` (offered with a screen: toolset `computer` or `browser`; not in a task's own session)                                                  |
-| `computer`                       | node `computer.act` on the host node (toolset `computer`: host has `desktop@1`); `LeaseHeld` → "The owner is using your screen right now. Wait until they hand it back." |
-| `notify_user`                    | `Notifier.notify`                                                                                                                                                        |
-| `remember` / `forget`            | `MemoryService.putFact` / `deleteFact`                                                                                                                                   |
-| `recall_memory`                  | `MemoryService.recall`                                                                                                                                                   |
-| `create_routine`                 | `RoutineScheduler.create`, with `botActor`                                                                                                                               |
-| `update_routine`                 | `RoutineScheduler.get`, then merge the arguments, then `update`                                                                                                          |
-| `list_routines`                  | `RoutineScheduler.list`                                                                                                                                                  |
-| `save_skill`                     | `SkillService.upsert` (the calling Bot gets the skill)                                                                                                                   |
-| `list_skills`                    | `SkillService.list`, marking the caller's skills                                                                                                                         |
-| `enable_skill` / `disable_skill` | approval card (surface `skills`; not for dropping one's own skill), then `BotService.update {skills}`                                                                    |
-| `find_skills` / `preview_skill`  | `SkillService.search` / `preview` (skills.sh; read-only)                                                                                                                 |
-| `install_skill`                  | `SkillService.preview`, approval card (surface `skills`), then `SkillService.install`                                                                                    |
-| `list_nodes`                     | `NodeDirectory.list`, filtered to the host node and bound nodes                                                                                                          |
-| `send_file`                      | `Messaging.sendFiles` (node chosen like the node tools; relative paths from the bot's workspace there; `to` = another Bot or a group)                                    |
-| `start_task`                     | `BackgroundTasks.start` (D5.7; not offered in a task's own session, nor are the next three and `ask_user` / `request_approval`)                                          |
-| `list_tasks`                     | `BackgroundTasks.list`                                                                                                                                                   |
-| `check_task`                     | `BackgroundTasks.find` + `get`                                                                                                                                           |
-| `cancel_task`                    | `BackgroundTasks.find` + `cancel(…, "bot")`                                                                                                                              |
+| Tool                             | Method                                                                                                                                                                                                           |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `message_bot`                    | `Messaging.messageBot`                                                                                                                                                                                           |
+| `post_to_group`                  | `Messaging.postToGroup`                                                                                                                                                                                          |
+| `handoff_task`                   | `Messaging.handoffTask`                                                                                                                                                                                          |
+| `react`                          | `Messaging.react`                                                                                                                                                                                                |
+| `list_bots`                      | `BotService.list`                                                                                                                                                                                                |
+| `ask_user`                       | `ApprovalService.askUser`                                                                                                                                                                                        |
+| `ask_votes`                      | `ApprovalService.askVotes` (vote-list card, request kind `question`, one hidden up/down/neutral Question per row; `VOTE_LIMITS`: 50 rows, 4 links, http(s) only; the bot gets a grouped Up/Down/Neutral message) |
+| `request_approval`               | `ApprovalService.requestApproval`                                                                                                                                                                                |
+| `request_takeover`               | `ApprovalService.requestTakeover` (offered with a screen: toolset `computer` or `browser`; not in a task's own session)                                                                                          |
+| `computer`                       | node `computer.act` on the host node (toolset `computer`: host has `desktop@1`); `LeaseHeld` → "The owner is using your screen right now. Wait until they hand it back."                                         |
+| `notify_user`                    | `Notifier.notify`                                                                                                                                                                                                |
+| `remember` / `forget`            | `MemoryService.putFact` / `deleteFact`                                                                                                                                                                           |
+| `recall_memory`                  | `MemoryService.recall`                                                                                                                                                                                           |
+| `create_routine`                 | `RoutineScheduler.create`, with `botActor`                                                                                                                                                                       |
+| `update_routine`                 | `RoutineScheduler.get`, then merge the arguments, then `update`                                                                                                                                                  |
+| `list_routines`                  | `RoutineScheduler.list`                                                                                                                                                                                          |
+| `save_skill`                     | `SkillService.upsert` (the calling Bot gets the skill)                                                                                                                                                           |
+| `list_skills`                    | `SkillService.list`, marking the caller's skills                                                                                                                                                                 |
+| `enable_skill` / `disable_skill` | approval card (surface `skills`; not for dropping one's own skill), then `BotService.update {skills}`                                                                                                            |
+| `find_skills` / `preview_skill`  | `SkillService.search` / `preview` (skills.sh; read-only)                                                                                                                                                         |
+| `install_skill`                  | `SkillService.preview`, approval card (surface `skills`), then `SkillService.install`                                                                                                                            |
+| `list_nodes`                     | `NodeDirectory.list`, filtered to the host node and bound nodes                                                                                                                                                  |
+| `send_file`                      | `Messaging.sendFiles` (node chosen like the node tools; relative paths from the bot's workspace there; `to` = another Bot or a group)                                                                            |
+| `start_task`                     | `BackgroundTasks.start` (D5.7; not offered in a task's own session, nor are the next three and `ask_user` / `ask_votes` / `request_approval`)                                                                    |
+| `list_tasks`                     | `BackgroundTasks.list`                                                                                                                                                                                           |
+| `check_task`                     | `BackgroundTasks.find` + `get`                                                                                                                                                                                   |
+| `cancel_task`                    | `BackgroundTasks.find` + `cancel(…, "bot")`                                                                                                                                                                      |
 
 **Received files (BotRunner, `internal/inbox.ts`).** Before a turn starts, every file it carries — the
 deliveries' `attachmentIds` (owner uploads, `send_file` to this bot) and the files in the group

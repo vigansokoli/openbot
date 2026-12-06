@@ -98,6 +98,21 @@ describe("searchable text", () => {
       textOf(
         makeCardEntry({
           card: {
+            type: "vote-list",
+            requestId: requestId("req_3"),
+            title: "HN digest",
+            rows: [
+              { id: "r1", title: "Rust 2.0", gist: "Big release", links: [] },
+              { id: "r2", title: "SQLite tips", links: [] },
+            ],
+          },
+        }),
+      ),
+    ).toBe("HN digest Rust 2.0 Big release SQLite tips")
+    expect(
+      textOf(
+        makeCardEntry({
+          card: {
             type: "slack-draft",
             team: "SEEN",
             channelId: "C1",

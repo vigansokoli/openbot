@@ -512,6 +512,7 @@ describe("Orchestrator extras", () => {
         conversationId: out.ada.directConversationId,
         kinds: ["question"],
         asyncOnly: true,
+        exceptTools: ["ask_votes"],
         reason: ANSWERED_IN_CHAT,
         cardDetail: "Answered in chat",
       },

@@ -11,6 +11,7 @@ import {
   BotMemory,
   BotPatch,
   Card,
+  VoteListCard,
   AvatarColors,
   AvatarShapes,
   Conversation,
@@ -358,6 +359,34 @@ describe("transcript", () => {
         failure: { code: "harness-crashed", message: "boom", retryable: true },
       }),
     )
+  })
+
+  test("vote-list card decodes full and minimal rows and round-trips", () => {
+    const full = {
+      type: "vote-list",
+      requestId: "req_1",
+      title: "HN digest",
+      taskTitle: "digest",
+      rows: [
+        {
+          id: "r1",
+          title: "Story",
+          gist: "Why it matters.",
+          links: [{ label: "Article", url: "https://example.com/a" }],
+        },
+        { id: "r2", title: "Bare", links: [] },
+      ],
+    }
+    expect(Schema.decodeUnknownSync(VoteListCard)(full)).toEqual(full as any)
+    const card = Schema.decodeUnknownSync(Card)(full)
+    expect(card.type).toBe("vote-list")
+    expect(Schema.decodeUnknownSync(Card)(JSON.parse(JSON.stringify(Schema.encodeSync(Card)(card))))).toEqual(card)
+    expect(
+      Schema.decodeUnknownSync(VoteListCard)({ type: "vote-list", rows: [{ id: "a", title: "t", links: [] }] }).rows,
+    ).toHaveLength(1)
+    expect(() =>
+      Schema.decodeUnknownSync(VoteListCard)({ type: "vote-list", rows: [{ id: "", title: "t", links: [] }] }),
+    ).toThrow()
   })
 
   test("unknown card type / change type / stream kind are tolerated", () => {

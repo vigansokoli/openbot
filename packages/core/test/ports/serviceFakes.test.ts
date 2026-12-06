@@ -138,6 +138,7 @@ describe("ApprovalServiceFake", () => {
           ],
         })
         const receipt = yield* approvals.askUser({ claims: makeClaims({ botId: bot.id }) }, { questions: [] })
+        yield* approvals.askVotes({ claims: makeClaims({ botId: bot.id }) }, { rows: [] })
         const next = yield* Stream.runHead(approvals.asyncAnswers).pipe(Effect.forkChild({ startImmediately: true }))
         yield* control.answer({
           conversationId: dm.id,
@@ -153,7 +154,7 @@ describe("ApprovalServiceFake", () => {
     expect(out.allow).toEqual({ decision: "allow-once" })
     expect(out.answers).toEqual({ answers: { q1: "A" } })
     expect(out.receipt.status).toBe("pending")
-    expect(out.tools.map((t) => t.tool)).toEqual(["ask_user"])
+    expect(out.tools.map((t) => t.tool)).toEqual(["ask_user", "ask_votes"])
     expect(out.next._tag).toBe("Some")
   })
 })

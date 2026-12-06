@@ -3,7 +3,7 @@
 // respondedValue/widgetDismissed/formResolution on the send-message ENTRY (domain-contract.md §F.0.2).
 // Ported from vendor/scratch/contracts/src/card.ts; connector cards are cut for v1.
 import { Schema } from "effect"
-import { AttachmentId, Millis, NodeId, RequestId, RoutineId, withUnknownFallback } from "./base.ts"
+import { AttachmentId, Millis, NodeId, NonEmptyString, RequestId, RoutineId, withUnknownFallback } from "./base.ts"
 import { SuggestedRule } from "./policy.ts"
 import { FormField, Question, RuntimeRequestKind, RuntimeResponse } from "./runtime-request.ts"
 import { Attachment } from "./attachment.ts"
@@ -42,6 +42,23 @@ export const QuestionCard = Schema.Struct({
   /** See `ApprovalCard.taskTitle`. */
   taskTitle: Schema.optionalKey(Schema.String),
   questions: Schema.Array(Question),
+})
+/** A link on a vote row. http(s) only: checked by `ask_votes` and again by the card renderer. */
+export const VoteLink = Schema.Struct({ label: Schema.String, url: Schema.String })
+export const VoteRow = Schema.Struct({
+  id: NonEmptyString,
+  title: Schema.String,
+  gist: Schema.optionalKey(Schema.String),
+  links: Schema.Array(VoteLink),
+})
+/** `ask_votes`: a list of items with an up/down vote each and one Send. Answers like a question card. */
+export const VoteListCard = Schema.Struct({
+  type: Schema.Literal("vote-list"),
+  requestId: Schema.optionalKey(RequestId),
+  title: Schema.optionalKey(Schema.String),
+  /** See `ApprovalCard.taskTitle`. */
+  taskTitle: Schema.optionalKey(Schema.String),
+  rows: Schema.Array(VoteRow),
 })
 export const FormCard = Schema.Struct({
   type: Schema.Literal("form"),
@@ -280,6 +297,7 @@ export type UiAnswer = typeof UiAnswer.Type
 export const CardMembers = [
   ApprovalCard,
   QuestionCard,
+  VoteListCard,
   FormCard,
   SecretRequestCard,
   HandoffCard,

@@ -33,7 +33,9 @@
  *   while the owner still holds control (they are working on it).
  *
  * Pending waiters live in memory; a brain restart expires every pending request (boot recovery,
- * D2.5). ApprovalService never writes Turns and never calls the Orchestrator.
+ * D2.5), except those without `expiresAt` (`ask_votes`: never expire): they stay pending and are
+ * re-registered here on start-up, so the vote arrives as a new message in the conversation even hours
+ * or deploys later. ApprovalService never writes Turns and never calls the Orchestrator.
  */
 import type {
   ApprovalRule,
@@ -97,6 +99,18 @@ export const EXPIRED_MESSAGE = "The approval request expired without an answer."
 /** Limits for the async tools (model-readable refusals). */
 export const ASK_LIMITS = { questions: 10, options: 12, titleChars: 200, instructionChars: 1_000 } as const
 
+/** Limits for `ask_votes` (a list, not a handful of questions: separate from `ASK_LIMITS`). */
+export const VOTE_LIMITS = {
+  rows: 50,
+  titleChars: 300,
+  gistChars: 1_000,
+  links: 4,
+  labelChars: 40,
+  urlChars: 2_000,
+} as const
+const VOTE_LABELS = ["up", "down", "neutral"] as const
+const VOTE_TITLE_MAX_CHARS = 120
+
 /**
  * How long a hand-off (`request_takeover`) waits for the owner: longer than approvals (a login or a
  * 2FA code needs the owner at their desk). While the owner holds control at that moment, it waits
@@ -146,6 +160,8 @@ interface NewRequest {
   readonly task?: { readonly id: TaskId; readonly title: string } | undefined
   /** Overrides Settings' `approvalExpiryMinutes` (hand-offs). */
   readonly expiryMinutes?: number | undefined
+  /** No `expiresAt` and no timer: only an answer, a dismissal or the conversation's end settles it (vote lists). */
+  readonly neverExpires?: boolean | undefined
 }
 
 const cancelResolution: HarnessRequestResolution = { decision: "cancel" }
@@ -183,6 +199,81 @@ const answersText = (
       return `- ${oneLine(q.prompt)}: ${shown}`
     })
     .join("\n")
+
+interface VoteRowInput {
+  readonly id: string
+  readonly title: string
+  readonly gist?: string | undefined
+  readonly links: ReadonlyArray<{ readonly label: string; readonly url: string }>
+}
+
+const isWebUrl = (raw: string): boolean => {
+  try {
+    const url = new URL(raw)
+    return (url.protocol === "http:" || url.protocol === "https:") && url.username === "" && url.password === ""
+  } catch {
+    return false
+  }
+}
+
+const itemCount = (n: number): string => `${n} ${n === 1 ? "item" : "items"}`
+
+/** Why a vote list is refused (model-readable), or undefined when it is fine. */
+const validateVoteRows = (rows: ReadonlyArray<VoteRowInput>): string | undefined => {
+  if (rows.length === 0) return "Add at least one row."
+  if (rows.length > VOTE_LIMITS.rows) return `Add at most ${VOTE_LIMITS.rows} rows.`
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (row.id.trim().length === 0) return "A row has an empty id."
+    if (seen.has(row.id)) return `Duplicate row id "${row.id}".`
+    seen.add(row.id)
+    if (row.title.trim().length === 0) return `Row "${row.id}" has no title.`
+    if (row.title.length > VOTE_LIMITS.titleChars)
+      return `Row "${row.id}": keep the title under ${VOTE_LIMITS.titleChars} characters.`
+    if (row.gist !== undefined && row.gist.length > VOTE_LIMITS.gistChars)
+      return `Row "${row.id}": keep the gist under ${VOTE_LIMITS.gistChars} characters.`
+    if (row.links.length > VOTE_LIMITS.links) return `Row "${row.id}" has more than ${VOTE_LIMITS.links} links.`
+    for (const link of row.links) {
+      if (link.label.trim().length === 0) return `Row "${row.id}" has a link without a label.`
+      if (link.label.length > VOTE_LIMITS.labelChars)
+        return `Row "${row.id}": keep link labels under ${VOTE_LIMITS.labelChars} characters.`
+      if (link.url.length > VOTE_LIMITS.urlChars)
+        return `Row "${row.id}": keep link URLs under ${VOTE_LIMITS.urlChars} characters.`
+      if (!isWebUrl(link.url))
+        return `Row "${row.id}": "${truncate(link.url, 60)}" is not an http(s) URL without credentials.`
+    }
+  }
+  return undefined
+}
+
+/** The bot-facing summary of a vote: Up and Down by title, Neutral as a count. */
+const votesText = (
+  title: string,
+  questions: ReadonlyArray<Question>,
+  answers: Readonly<Record<string, ReadonlyArray<string>>>,
+): string => {
+  const groups: Record<"up" | "down", Array<string>> = { up: [], down: [] }
+  let neutral = 0
+  questions.forEach((q, i) => {
+    const vote = answers[q.id]?.[0]
+    if (vote !== "up" && vote !== "down") {
+      neutral += 1
+      return
+    }
+    const position = String(i + 1)
+    // the default ids (r1, r2, …) add nothing to the position
+    const label = q.id === position || q.id === `r${position}` ? position : `${position} [id: ${q.id}]`
+    groups[vote].push(`- ${label}. ${truncate(oneLine(q.prompt), VOTE_TITLE_MAX_CHARS)}`)
+  })
+  const section = (name: string, items: ReadonlyArray<string>) =>
+    items.length === 0 ? `${name} (0): none` : `${name} (${items.length}):\n${items.join("\n")}`
+  return [
+    `The user voted on your list "${title}":`,
+    section("Up", groups.up),
+    section("Down", groups.down),
+    `Neutral: ${neutral} (no vote)`,
+  ].join("\n")
+}
 
 export const makeApprovalService = Effect.gen(function* () {
   const conversations = yield* ConversationService
@@ -292,7 +383,7 @@ export const makeApprovalService = Effect.gen(function* () {
         source: input.source,
         blocking: input.blocking,
         createdAt: now,
-        expiresAt: now + expiryMinutes * 60_000,
+        ...(input.neverExpires === true ? {} : { expiresAt: now + expiryMinutes * 60_000 }),
         ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
         ...(input.detail === undefined ? {} : { detail: input.detail }),
         ...(input.suggestedRule === undefined ? {} : { suggestedRule: input.suggestedRule }),
@@ -864,13 +955,14 @@ export const makeApprovalService = Effect.gen(function* () {
         deliverTo: { conversationId: ctx.claims.conversationId, botId: bot.id },
       })
       const now = yield* Clock.currentTimeMillis
-      yield* FiberMap.run(
-        timers,
-        request.id,
-        Effect.sleep(Duration.millis(Math.max(0, (request.expiresAt ?? now) - now))).pipe(
-          Effect.andThen(expireAsync(request.id)),
-        ),
-      )
+      if (request.expiresAt !== undefined) {
+        const waitMs = Math.max(0, request.expiresAt - now)
+        yield* FiberMap.run(
+          timers,
+          request.id,
+          Effect.sleep(Duration.millis(waitMs)).pipe(Effect.andThen(expireAsync(request.id))),
+        )
+      }
       return { status: "pending", requestId: request.id } satisfies PendingRequestReceipt
     })
 
@@ -914,6 +1006,50 @@ export const makeApprovalService = Effect.gen(function* () {
           requestId,
           questions: input.questions,
           ...(title === undefined || title.length === 0 ? {} : { title }),
+        }),
+      })
+    })
+
+  const askVotes = (
+    ctx: ToolContext,
+    input: { readonly title?: string | undefined; readonly rows: ReadonlyArray<VoteRowInput> },
+  ) =>
+    Effect.gen(function* () {
+      const existing = yield* existingReceipt(ctx)
+      if (Option.isSome(existing)) return existing.value
+      const problem = validateVoteRows(input.rows)
+      if (problem !== undefined) return yield* new InvalidInput({ message: problem })
+      const bot = yield* resolveToolBot(ctx)
+      const title = input.title?.trim()
+      const hasTitle = title !== undefined && title.length > 0
+      const questions: ReadonlyArray<Question> = input.rows.map((row) => ({
+        id: row.id,
+        prompt: row.title,
+        options: VOTE_LABELS.map((label) => ({ label })),
+        multiSelect: false,
+        allowFreeText: false,
+      }))
+      return yield* createAsync(ctx, bot, {
+        kind: "question",
+        title: truncate(
+          hasTitle ? `${title} · ${itemCount(input.rows.length)}` : `Vote on ${itemCount(input.rows.length)}`,
+          ASK_LIMITS.titleChars,
+        ),
+        subject: { toolName: "ask_votes" },
+        // the card is the state (like a Slack draft): a digest can wait hours for its votes
+        neverExpires: true,
+        responseCapability: { type: "answers", questions },
+        source: { origin: "openbot", method: "ask_votes", nativeRequestId: ctx.callId ?? "" },
+        card: (requestId) => ({
+          type: "vote-list",
+          requestId,
+          rows: input.rows.map((row) => ({
+            id: row.id,
+            title: row.title,
+            ...(row.gist === undefined ? {} : { gist: row.gist }),
+            links: row.links.map(({ label, url }) => ({ label, url })),
+          })),
+          ...(hasTitle ? { title } : {}),
         }),
       })
     })
@@ -1068,7 +1204,9 @@ export const makeApprovalService = Effect.gen(function* () {
         const harnessAnswers: Record<string, string | ReadonlyArray<string>> = {}
         const stored: Record<string, ReadonlyArray<string>> = {}
         for (const q of capability.questions) {
-          const values = (response.answers[q.id] ?? []).filter((v) => v.length > 0)
+          const given = (response.answers[q.id] ?? []).filter((v) => v.length > 0)
+          // A vote list: a row nobody voted on is neutral (the card always sends every row).
+          const values = given.length === 0 && request.subject.toolName === "ask_votes" ? ["neutral"] : given
           if (values.length === 0) return invalid(`Question "${q.id}" has no answer.`)
           if (!q.multiSelect && values.length > 1) return invalid(`Question "${q.id}" takes one answer.`)
           if (!q.allowFreeText && !values.every((v) => q.options.some((o) => o.label === v))) {
@@ -1168,6 +1306,9 @@ export const makeApprovalService = Effect.gen(function* () {
         : `${HANDOFF_DONE_TEXT} (You asked: "${title}".) Look at the screen again before you continue.`
     }
     if (stored.type === "answers" && request.responseCapability.type === "answers") {
+      if (request.subject.toolName === "ask_votes") {
+        return votesText(title, request.responseCapability.questions, stored.answers)
+      }
       return `The user answered your question "${title}":\n${answersText(request.responseCapability.questions, stored.answers)}`
     }
     if (stored.type === "decision") {
@@ -1238,6 +1379,8 @@ export const makeApprovalService = Effect.gen(function* () {
     readonly taskId?: TaskId | undefined
     readonly kinds?: ReadonlyArray<RuntimeRequest["kind"]> | undefined
     readonly asyncOnly?: boolean | undefined
+    /** Requests raised by these tools stay pending (a chat message does not close a vote list). */
+    readonly exceptTools?: ReadonlyArray<string> | undefined
     readonly reason: string
     readonly cardDetail?: string | undefined
   }) =>
@@ -1253,7 +1396,8 @@ export const makeApprovalService = Effect.gen(function* () {
         (r) =>
           (input.taskId === undefined || r.taskId === input.taskId) &&
           (input.kinds === undefined || input.kinds.includes(r.kind)) &&
-          (input.asyncOnly !== true || !r.blocking),
+          (input.asyncOnly !== true || !r.blocking) &&
+          (input.exceptTools === undefined || !input.exceptTools.includes(r.subject.toolName ?? "")),
       )
       let count = 0
       for (const request of matching) {
@@ -1283,6 +1427,21 @@ export const makeApprovalService = Effect.gen(function* () {
     )
   }
 
+  // Requests that never expire survive a restart (boot recovery leaves them pending): their answer
+  // is routed to the conversation again, the card is the state.
+  yield* requests.list({ statuses: ["pending"] }).pipe(
+    Effect.flatMap((open) =>
+      Effect.sync(() => {
+        for (const r of open) {
+          if (!r.blocking && r.expiresAt === undefined && !pending.has(r.id)) {
+            pending.set(r.id, { requestId: r.id, deliverTo: { conversationId: r.conversationId, botId: r.botId } })
+          }
+        }
+      }),
+    ),
+    Effect.catchCause((cause) => Effect.logWarning("ApprovalService: pending vote lists not restored", cause)),
+  )
+
   return ApprovalService.of({
     evaluate,
     evaluateNode,
@@ -1296,6 +1455,7 @@ export const makeApprovalService = Effect.gen(function* () {
         return pending.filter((request) => profileBots.has(request.botId))
       }),
     askUser,
+    askVotes,
     requestApproval,
     requestTakeover,
     asyncAnswers: Stream.fromQueue(answers),

@@ -384,6 +384,52 @@ describe("tools", () => {
     expect(requests[0]!.ctx.claims.botId).toBe(BOT_A)
   })
 
+  test("ask_votes returns pending immediately and refuses 0 and 51 rows", async () => {
+    const client = await h.connect((await h.issue({ toolsets: ["bot"] })).binding)
+    const row = (i: number) => ({ title: `Story ${i}`, links: [{ label: "Article", url: "https://example.com/a" }] })
+    const result = await client.callTool({
+      name: "ask_votes",
+      arguments: { title: "HN digest", rows: [row(1), { ...row(2), gist: "Why" }] },
+    })
+    assertConformant(result)
+    expect(textOf(result)).toContain("status: pending")
+    const requests = await toolRequests(h)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.tool).toBe("ask_votes")
+    expect(textOf(result)).toContain(requests[0]!.requestId)
+    expect((requests[0]!.input as any).rows.map((r: any) => r.id)).toEqual(["r1", "r2"])
+    for (const rows of [[], Array.from({ length: 51 }, (_, i) => row(i + 1))]) {
+      const refused = await client.callTool({ name: "ask_votes", arguments: { rows } })
+      expect(textOf(refused)).toStartWith("ERROR:")
+    }
+    expect(await toolRequests(h)).toHaveLength(1)
+  })
+
+  test("ask_votes refuses over-length fields and more than 4 links at the schema", async () => {
+    const client = await h.connect((await h.issue({ toolsets: ["bot"] })).binding)
+    const link = { label: "Article", url: "https://example.com/a" }
+    const row = (over: Record<string, unknown>) => ({ title: "Story", links: [link], ...over })
+    const bad: Array<Record<string, unknown>> = [
+      row({ title: "t".repeat(301) }),
+      row({ gist: "g".repeat(1001) }),
+      row({ links: [{ ...link, label: "l".repeat(41) }] }),
+      row({ links: [{ ...link, url: `https://example.com/${"u".repeat(2000)}` }] }),
+      row({ links: Array.from({ length: 5 }, () => link) }),
+    ]
+    for (const one of bad) {
+      const refused = await client.callTool({ name: "ask_votes", arguments: { rows: [one] } })
+      expect(textOf(refused)).toStartWith("ERROR:")
+    }
+    expect(await toolRequests(h)).toHaveLength(0)
+    const edge = row({
+      title: "t".repeat(300),
+      gist: "g".repeat(1000),
+      links: Array.from({ length: 4 }, () => ({ ...link, label: "l".repeat(40) })),
+    })
+    const ok = await client.callTool({ name: "ask_votes", arguments: { rows: [edge] } })
+    expect(textOf(ok)).toContain("status: pending")
+  })
+
   test("list_nodes shows only the host and bound nodes", async () => {
     await upsertNode(h, remoteNodeSummary("nod_other", { label: "Other" }))
     const client = await h.connect((await h.issue({ toolsets: ["bot"], boundNodeIds: [REMOTE] })).binding)

@@ -354,6 +354,7 @@ const makeOrchestrator = (options: RunnerOptions) =>
           conversationId: conversation.id,
           kinds: ["question"],
           asyncOnly: true,
+          exceptTools: ["ask_votes"],
           reason: ANSWERED_IN_CHAT,
           cardDetail: "Answered in chat",
         })

@@ -82,6 +82,8 @@ export const searchTextOfEntry = (entry: KnownTranscriptEntry): string | undefin
             card.title,
             ...card.questions.flatMap((q) => [q.header, q.prompt, ...q.options.map((option) => option.label)]),
           ])
+        case "vote-list":
+          return joinText([card.taskTitle, card.title, ...card.rows.flatMap((row) => [row.title, row.gist])])
         case "form":
           return joinText([card.title, card.description, ...card.fields.map((field) => field.label)])
         case "secret-request":

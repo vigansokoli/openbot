@@ -369,7 +369,7 @@ core/src/
     InstructionRenderer.ts persona + placement promptAppend + Slack → RenderedInstructions.text; team roster + groups + memory index → turnContext
     BackgroundTasks.ts    background tasks (D5.7, §4.3.8): start/queue (≤ 3 running per bot), one ephemeral harness session per task, its steps (TaskRepo), approvals labelled with the task, task-result deliveries (`results`), cancel, boot `recover`
   services/automation/     — WP-core-b
-    ApprovalService.ts    policy eval (rules), RuntimeRequest lifecycle (create → card entry → Deferred → resolve/expire), allow-always rule creation, boot-time expiry, onRequest implementation for runners, ask_user/request_approval tools (non-blocking, D3.3)
+    ApprovalService.ts    policy eval (rules), RuntimeRequest lifecycle (create → card entry → Deferred → resolve/expire), allow-always rule creation, boot-time expiry, onRequest implementation for runners, ask_user/ask_votes/request_approval tools (non-blocking, D3.3)
     RoutineScheduler.ts   cron/interval/once via effect Cron; next-run computation; fires → Orchestrator.deliverSystem; runs history; runNow; Slack-triggered runs (SlackConnector.events, batched)
     SlackService.ts       Slack drafts (D3.4): slack_draft → a `slack-draft` card (text, files); the owner's Send / Discard (SlackConnector.send)
     MemoryService.ts      read/write MEMORY.md + facts; remember/forget/recall for tools; emits "updated-memory" events
@@ -429,7 +429,7 @@ Native request → `onRequest(req)`:
    - On expiry, the status becomes `expired`, the native side gets a deny, and the card shows "Always allow next time".
    - `allow-always` → save a rule (bot-scoped, surface + toolName/commandPrefix) and return allow.
 
-The gateway's async asks (`ask_user`, `request_approval`, `request_takeover`) post the same requests and cards but never block: the tool returns `{status: pending}` and the answer (or the expiry) becomes a delivery to the bot. A hand-off (`request_takeover`, kind `handoff`, D1.7) follows the owner's screen lease (`ComputerPort.leaseChanges`): handing the screen back answers it `done`; answering it `done` / `skip` hands the screen back before the bot is told. It expires after 30 minutes, re-armed while the owner still holds the screen.
+The gateway's async asks (`ask_user`, `ask_votes`, `request_approval`, `request_takeover`) post the same requests and cards but never block: the tool returns `{status: pending}` and the answer (or the expiry) becomes a delivery to the bot. A hand-off (`request_takeover`, kind `handoff`, D1.7) follows the owner's screen lease (`ComputerPort.leaseChanges`): handing the screen back answers it `done`; answering it `done` / `skip` hands the screen back before the bot is told. It expires after 30 minutes, re-armed while the owner still holds the screen. `ask_votes` requests never expire (D3.3b): they have no `expiresAt`, survive boot recovery and are re-registered by ApprovalService on start-up.
 
 #### 4.3.5 Routines (D5.3)
 
@@ -496,7 +496,7 @@ main session, origin conversation (DM if the bot left it): the bot reports in it
 ```
 
 - **Layer 5b**, below the Orchestrator: it never calls it. The Orchestrator drains `results` (like `asyncAnswers`) and routes gateway approvals with `ToolContext.taskId` to `BackgroundTasks.approve`; it stops a deleted group's tasks; `BotService.delete` calls `removeBot`.
-- **Gateway:** a token with `claims.taskId` keeps the origin conversation (no `activeTurn` lookup) and hides `start_task` / `list_tasks` / `check_task` / `cancel_task` / `update_task` / `ask_user` / `request_approval`.
+- **Gateway:** a token with `claims.taskId` keeps the origin conversation (no `activeTurn` lookup) and hides `start_task` / `list_tasks` / `check_task` / `cancel_task` / `update_task` / `ask_user` / `ask_votes` / `request_approval`.
 - **Stops:** the owner (`tasks.cancel`, reported to the bot), the bot (`cancel_task`, not reported), the system (bot or group deleted, not reported). A turn's Stop never touches tasks.
 - **Restart:** the queue is in memory. Boot recovery fails queued/running tasks (`interruptedTasks`, "interrupted by a restart"); once the routes serve, `BackgroundTasks.recover(report)` runs them again under their ids (resuming their own session, `Task.nativeSessionId`), at most `MAX_TASK_RESTARTS` times; after that the bot is told it could not be finished.
 - **UI:** roster tasks drive "Handling…" (the bot's one status line above the composer of the origin conversation when no turn of it runs there, `chat/busy.ts` `chatStatuses`; the sidebar preview) and the details pane's Tasks tab (`tasks.list` / `tasks.get`, refetched on roster task changes; Stop = `tasks.cancel`; updates are "Update" rows among the steps).
@@ -597,7 +597,7 @@ Per-adapter specifics:
   - GET returns 405; session-id 404 makes the client re-initialize.
   - Progress notifications every ≤5 s on long tools.
 - **Toolkits.** Each is a list of `{name, description, inputSchema (JSON schema, no tuples), annotations, handler(args, ctx) → Effect<ToolResult>}`.
-  - `BotToolkit` (calls core services): `message_bot`, `post_to_group`, `handoff_task`, `list_bots`, `ask_user`, `request_approval`, `notify_user`, `remember`, `forget`, `recall_memory`, `create_routine`, `update_routine`, `list_routines`, `save_skill`, `list_skills`, `enable_skill`, `disable_skill`, `find_skills`, `preview_skill`, `install_skill`, `list_nodes`.
+  - `BotToolkit` (calls core services): `message_bot`, `post_to_group`, `handoff_task`, `list_bots`, `ask_user`, `ask_votes`, `request_approval`, `notify_user`, `remember`, `forget`, `recall_memory`, `create_routine`, `update_routine`, `list_routines`, `save_skill`, `list_skills`, `enable_skill`, `disable_skill`, `find_skills`, `preview_skill`, `install_skill`, `list_nodes`.
   - `NodeToolkit` (calls `NodeDirectory.client(node)` → NodeRpcs): `shell`, `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep`. The `node` parameter is optional and defaults to the host node; it must be one of the bot's bound nodes.
   - `BrowserToolkit` → `browser.action` on the host node.
   - `ComputerToolkit` (D1.7): `computer` (toolset `computer`, host node with `desktop@1`) → `computer.act` on the host node, Anthropic's action names in a 1280-wide screenshot space, text + image results; `LeaseHeld` → "The owner is using your screen right now. Wait until they hand it back.". `request_takeover` (with any screen; not in background tasks) → `ApprovalService.requestTakeover`.

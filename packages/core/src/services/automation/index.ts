@@ -22,7 +22,7 @@ export { SettingsServiceLive } from "./SettingsService.ts"
 export { UsageServiceLive } from "./UsageService.ts"
 export { MEMORY_LIMITS, MemoryServiceLive } from "./MemoryService.ts"
 export { SKILL_LIMITS, SkillServiceLive } from "./SkillService.ts"
-export { ASK_LIMITS, ApprovalServiceLive, BLOCKED_BY_RULES, EXPIRED_MESSAGE } from "./ApprovalService.ts"
+export { ASK_LIMITS, ApprovalServiceLive, BLOCKED_BY_RULES, EXPIRED_MESSAGE, VOTE_LIMITS } from "./ApprovalService.ts"
 export { MAX_SCHEDULER_SLEEP_MS, ROUTINE_LIMITS, RoutineSchedulerLive } from "./RoutineScheduler.ts"
 export { SlackShortcutsLive, slackShortcutText } from "./SlackShortcuts.ts"
 export {

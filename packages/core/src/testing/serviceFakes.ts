@@ -518,7 +518,7 @@ export interface EvaluatedRequest {
 }
 
 export interface ToolRequestRecord {
-  readonly tool: "ask_user" | "request_approval" | "request_takeover"
+  readonly tool: "ask_user" | "ask_votes" | "request_approval" | "request_takeover"
   readonly ctx: ToolContext
   readonly input: unknown
   readonly requestId: RequestId
@@ -578,6 +578,7 @@ export class ApprovalServiceFake extends Context.Service<
           respond: () => notImplemented("ApprovalServiceFake", "respond"),
           listPending: () => Effect.succeed([]),
           askUser: (ctx, input) => toolRequest("ask_user", ctx, input),
+          askVotes: (ctx, input) => toolRequest("ask_votes", ctx, input),
           requestApproval: (ctx, input) => toolRequest("request_approval", ctx, input),
           requestTakeover: (ctx, input) => toolRequest("request_takeover", ctx, input),
           asyncAnswers: Stream.fromQueue(answers),

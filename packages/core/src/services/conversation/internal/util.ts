@@ -24,7 +24,8 @@ export const cardRequestId = (card: Card): RequestId | undefined =>
   card.type === "form" ||
   card.type === "secret-request" ||
   card.type === "handoff" ||
-  card.type === "question"
+  card.type === "question" ||
+  card.type === "vote-list"
     ? card.requestId
     : undefined
 

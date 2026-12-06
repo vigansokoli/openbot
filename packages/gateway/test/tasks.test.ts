@@ -40,7 +40,9 @@ describe("task tools in the bot's main session", () => {
     )
     const client = await h.connect((await h.issue({ toolsets: ["bot"] })).binding)
     const names = (await client.listTools()).tools.map((t) => t.name)
-    expect(names).toEqual(expect.arrayContaining(["start_task", "list_tasks", "check_task", "cancel_task", "ask_user"]))
+    expect(names).toEqual(
+      expect.arrayContaining(["start_task", "list_tasks", "check_task", "cancel_task", "ask_user", "ask_votes"]),
+    )
 
     const result = await client.callTool({
       name: "start_task",
@@ -247,6 +249,7 @@ describe("a task's own session", () => {
       "cancel_task",
       "update_task",
       "ask_user",
+      "ask_votes",
       "request_approval",
     ]) {
       expect(names).not.toContain(hidden)

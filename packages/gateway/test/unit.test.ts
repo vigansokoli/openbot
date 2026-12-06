@@ -90,6 +90,7 @@ describe("params", () => {
         "delete_section",
         "move_bot_to_section",
         "ask_user",
+        "ask_votes",
         "request_approval",
         "notify_user",
         "send_file",

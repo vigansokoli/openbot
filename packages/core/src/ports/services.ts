@@ -876,6 +876,19 @@ export class ApprovalService extends Context.Service<
       ctx: ToolContext,
       input: { readonly title?: string | undefined; readonly questions: ReadonlyArray<Question> },
     ) => Effect.Effect<PendingRequestReceipt, InvalidInput>
+    /** `ask_votes` tool: posts a vote-list card (up/down per row, one Send), returns immediately; the votes become a delivery. */
+    readonly askVotes: (
+      ctx: ToolContext,
+      input: {
+        readonly title?: string | undefined
+        readonly rows: ReadonlyArray<{
+          readonly id: string
+          readonly title: string
+          readonly gist?: string | undefined
+          readonly links: ReadonlyArray<{ readonly label: string; readonly url: string }>
+        }>
+      },
+    ) => Effect.Effect<PendingRequestReceipt, InvalidInput>
     /** `request_approval` tool (D3.3): posts an approval card, returns immediately. */
     readonly requestApproval: (
       ctx: ToolContext,
@@ -915,6 +928,8 @@ export class ApprovalService extends Context.Service<
       readonly kinds?: ReadonlyArray<RuntimeRequest["kind"]> | undefined
       /** Only non-blocking requests (async `ask_user` / `request_approval`), never a waiting turn's. */
       readonly asyncOnly?: boolean | undefined
+      /** Requests raised by these tools stay pending. */
+      readonly exceptTools?: ReadonlyArray<string> | undefined
       readonly reason: string
       /** Shown on the closed card instead of "Skipped" (e.g. "Answered in chat"). */
       readonly cardDetail?: string | undefined

@@ -106,7 +106,7 @@ const UNFINISHED_TOOL_STATUSES: ReadonlyArray<string> = ["pending", "awaiting-ap
  * The D2.5 / §4.4 recovery rules over the repository ports:
  * 1. signal every process group in `ProcessLedger` (via `killProcessGroup`), then clear the ledger;
  * 2. every active turn → `interrupted`; finalize its streaming entries and unfinished tool calls;
- * 3. every pending request → `expired` (`not_resumable`) and its pending card → `expired`;
+ * 3. every pending request → `expired` (except non-blocking ones without `expiresAt`, i.e. vote lists) (`not_resumable`) and its pending card → `expired`;
  * 4. every running routine run → `interrupted`;
  * 5. every queued / running background task → `failed` ("interrupted by a restart"), its unfinished
  *    steps finalized;
@@ -167,6 +167,8 @@ export const runBootRecovery = (options: {
     // 3. pending requests and their cards
     const expiredRequests: Array<RuntimeRequest> = []
     for (const request of yield* requests.list({ statuses: ["pending"] })) {
+      // never-expiring async requests (ask_votes) outlive the restart; the card is the state
+      if (request.expiresAt === undefined && !request.blocking) continue
       const next: RuntimeRequest = {
         ...request,
         status: "expired",

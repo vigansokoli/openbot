@@ -349,6 +349,8 @@ const lineOf = (names: Names, entry: TranscriptEntry, full: boolean): string | u
           return `${time} [Approval: ${oneLine(card.title)}${card.command === undefined ? "" : ` (${oneLine(card.command).slice(0, 200)})`}${state}]`
         case "question":
           return `${time} [Question: ${oneLine(card.questions.map((q) => q.prompt).join(" / ")).slice(0, 400)}${state}]`
+        case "vote-list":
+          return `${time} [Vote list: ${oneLine(card.title ?? "Votes")} (${card.rows.length} items)${state}]`
         case "slack-draft":
           return `${time} [Slack draft to ${card.to}: ${oneLine(card.text).slice(0, 600)}${state}]`
         case "routine":

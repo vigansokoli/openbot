@@ -1020,4 +1020,43 @@ export const bootRecoveryContractCases: ReadonlyArray<BootRecoveryContractCase> 
       )
     }),
   },
+  {
+    name: "BootRecovery: a pending request without expiresAt (vote list) stays pending, its card too",
+    run: Effect.gen(function* () {
+      const entries = yield* EntryRepo
+      const requests = yield* RequestRepo
+      const recovery = yield* BootRecovery
+      yield* (yield* ProcessLedger).record({ pid: 10, pgid: 10, kind: "claude", startedAt: 0 })
+      yield* entries.upsert(makeCardEntry({ id: entryId("ent_vote") }))
+      const { expiresAt: _never, ...forever } = makeRequest({
+        id: requestId("req_vote"),
+        cardEntryId: entryId("ent_vote"),
+        blocking: false,
+      })
+      yield* requests.upsert(forever)
+      yield* requests.upsert(
+        makeRequest({
+          id: requestId("req_timed"),
+          cardEntryId: entryId("ent_timed"),
+          blocking: false,
+          expiresAt: 1,
+        }),
+      )
+      const report = yield* recovery.run
+      const vote = yield* some(yield* requests.get(requestId("req_vote")), "vote request")
+      yield* equal(vote.status, "pending", "never-expiring request survives")
+      const card = yield* some(yield* entries.get(entryId("ent_vote")), "vote card")
+      yield* ok(card.kind === "card" && card.state.status === "pending", "its card stays pending")
+      yield* equal(
+        (yield* some(yield* requests.get(requestId("req_timed")), "timed")).status,
+        "expired",
+        "a request with an expiry still expires",
+      )
+      yield* equal(
+        report.expiredRequests.map((r) => r.id),
+        ["req_timed"],
+        "report lists only the expired one",
+      )
+    }),
+  },
 ]

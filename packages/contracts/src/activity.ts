@@ -24,6 +24,7 @@ const OPENBOT_TOOL_ACTIVITY: Readonly<Record<string, string>> = {
   search_messages: "Looking back through messages",
   read_conversation: "Looking back through messages",
   ask_user: "Asking you a question",
+  ask_votes: "Asking for your votes",
   request_approval: "Asking for your approval",
   request_takeover: "Needs you on its screen",
   browser: "Using the browser",
