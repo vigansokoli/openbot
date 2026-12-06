@@ -84,6 +84,7 @@ describe("params", () => {
         "list_models",
         "create_bot",
         "update_bot",
+        "delete_bot",
         "list_sections",
         "create_section",
         "rename_section",
@@ -428,6 +429,42 @@ describe("bot tools", () => {
       ["skills", "Give @Beta the skill “triage”"],
     ])
     expect(updates).toEqual([["triage"], [], ["triage"]])
+  })
+
+  test("delete_bot asks the owner (bots surface) on every delete, refuses to delete the caller", async () => {
+    const asked: Array<HarnessApprovalRequest> = []
+    const deleted: Array<string> = []
+    const layer = (decision: "allow-once" | "deny", gone = false) =>
+      Layer.mergeAll(
+        Layer.mock(BotService, {
+          resolve: (ref) =>
+            Effect.sync(() =>
+              ref === "Alpha"
+                ? makeBot({ id: BOT, name: "Alpha" })
+                : makeBot({ id: "bot_beta" as BotId, name: "Beta" }),
+            ),
+          delete: (id) =>
+            gone ? Effect.fail(new NotFound({ entity: "bot", id })) : Effect.sync(() => void deleted.push(id)),
+        }),
+        Layer.mock(Orchestrator, {
+          approveToolCall: (_tool, request) => Effect.sync(() => (asked.push(request), { decision })),
+        }),
+      )
+    const self = textOf(await callTool("delete_bot", { bot: "Alpha" }, layer("allow-once")))
+    const denied = textOf(await callTool("delete_bot", { bot: "Beta" }, layer("deny")))
+    const done = textOf(await callTool("delete_bot", { bot: "Beta" }, layer("allow-once")))
+    const again = textOf(await callTool("delete_bot", { bot: "Beta" }, layer("allow-once", true)))
+    expect(self).toStartWith("ERROR: You cannot delete yourself")
+    expect(denied).toStartWith("ERROR: The user did not allow deleting @Beta")
+    expect(done).toBe("Deleted @Beta.")
+    expect(again).toBe("ERROR: @Beta no longer exists.")
+    // never asked for itself; asked every time for Beta; deleted only after an allow
+    expect(asked.map((r) => [r.surface, r.title])).toEqual([
+      ["bots", "Delete @Beta"],
+      ["bots", "Delete @Beta"],
+      ["bots", "Delete @Beta"],
+    ])
+    expect(deleted).toEqual(["bot_beta"])
   })
 
   test("find_skills / preview_skill read skills.sh; install_skill installs only after the owner approves", async () => {

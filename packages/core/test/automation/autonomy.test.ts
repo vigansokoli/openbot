@@ -142,6 +142,18 @@ describe("commandRisk (workspace command heuristic)", () => {
 })
 
 describe("evaluateAutonomy matrix", () => {
+  test("deleting a Bot (bots surface) asks even at full autonomy", () => {
+    const request: HarnessApprovalRequest = {
+      kind: "mcp-approval",
+      toolName: "delete_bot",
+      title: "Delete @Beta",
+      detail: "",
+      server: "openbot",
+      surface: "bots",
+    }
+    for (const autonomy of ["ask", "workspace", "full"] as const) expect(decide(autonomy, request)).toBe("ask")
+  })
+
   test("ask → always ask; full → allow every harness approval", () => {
     const requests: ReadonlyArray<HarnessApprovalRequest> = [
       command("bun test"),

@@ -29,6 +29,7 @@ export const SURFACES: ReadonlyArray<{
   { value: "computer", label: "Control the computer", match: "toolName", placeholder: "tool name (optional)" },
   { value: "network", label: "Use the network", match: "toolName", placeholder: "tool name (optional)" },
   { value: "skills", label: "Change Bots' skills", match: "toolName", placeholder: "tool name (optional)" },
+  { value: "bots", label: "Delete Bots", match: "toolName", placeholder: "tool name (optional)" },
   { value: "other", label: "Use other tools", match: "toolName", placeholder: "tool name, e.g. WebFetch" },
 ]
 

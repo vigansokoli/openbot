@@ -6,7 +6,8 @@ import { ApprovalRuleId, BotId, MAIN_PROFILE_ID, Millis, OwnerProfileId } from "
 
 /**
  * What a request touches (rule surfaces). `skills`: a Bot changing which skills a Bot has; its
- * autonomy never decides that (only a rule or the owner).
+ * autonomy never decides that (only a rule or the owner). `bots`: a Bot deleting a Bot; likewise only a
+ * rule or the owner decides it.
  */
 export const ApprovalSurface = Schema.Literals([
   "shell",
@@ -17,6 +18,7 @@ export const ApprovalSurface = Schema.Literals([
   "computer",
   "network",
   "skills",
+  "bots",
   "other",
 ])
 export type ApprovalSurface = typeof ApprovalSurface.Type

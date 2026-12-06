@@ -507,6 +507,8 @@ export const evaluateAutonomy = (
   if (autonomy === "ask") return ask("autonomy is ask")
   // which skills a Bot has is the owner's call (or a rule's), whatever the autonomy
   if (surfaceOf(request) === "skills") return ask("changes a Bot's skills")
+  // deleting a Bot is the owner's call (or a rule's), whatever the autonomy
+  if (surfaceOf(request) === "bots") return ask("deletes a Bot")
   if (autonomy === "full") return { action: "allow", reason: "full" }
   if (workspace === undefined) return ask("workspace unknown")
   const roots = rootsOf(workspace.path, workspace)

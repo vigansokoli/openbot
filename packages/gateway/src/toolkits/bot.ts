@@ -378,6 +378,44 @@ const createBot = defineTool({
     }),
 })
 
+const deleteBot = defineTool({
+  name: "delete_bot",
+  toolset: "bot",
+  description:
+    "Delete a bot (teammate) for good: its chat, memory, routines and group memberships go, and its running work stops. Waits for the owner's answer on an approval card, every time. You cannot delete yourself.",
+  params: p.params({ bot: p.text('The bot to delete: its name (e.g. "@Scout") or id.') }),
+  annotations: { title: "Delete a bot", destructiveHint: true, openWorldHint: false },
+  handler: (args, ctx) =>
+    Effect.gen(function* () {
+      const bots = yield* BotService
+      const target = yield* bots.resolve(args.bot)
+      if (target.id === ctx.tool.claims.botId)
+        return yield* new ToolRefusal({ message: "You cannot delete yourself. Ask the owner to delete you." })
+      yield* approve(
+        ctx,
+        {
+          kind: "mcp-approval",
+          toolName: "delete_bot",
+          server: "openbot",
+          surface: "bots",
+          title: `Delete @${target.name}`,
+          detail: "Removes the bot's chat, memory, routines and group memberships, and stops its running work.",
+          input: { bot: target.name },
+        },
+        `deleting @${target.name}`,
+      )
+      // the card may have been open for a while: the bot may be gone by now
+      yield* bots
+        .delete(target.id)
+        .pipe(
+          Effect.catchTag("NotFound", () =>
+            Effect.fail(new ToolRefusal({ message: `@${target.name} no longer exists.` })),
+          ),
+        )
+      return textResult(`Deleted @${target.name}.`)
+    }),
+})
+
 const updateBot = defineTool({
   name: "update_bot",
   toolset: "bot",
@@ -1385,6 +1423,7 @@ export const BotToolkit: ReadonlyArray<AnyTool<BotToolkitServices>> = [
   listModels,
   createBot,
   updateBot,
+  deleteBot,
   listSections,
   createSection,
   renameSection,
