@@ -150,6 +150,8 @@ const V1_RPCS = [
   "ntfy.test",
   "ntfy.setSends",
   "ntfy.setQuietAtComputer",
+  "terminalSessions.list",
+  "terminalSessions.read",
   "usage.byBot",
 ] as const satisfies ReadonlyArray<OpenBotRpcTag>
 

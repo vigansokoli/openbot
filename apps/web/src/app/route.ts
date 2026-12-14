@@ -20,6 +20,7 @@ export type Route =
   | { readonly kind: "chat"; readonly conversationId: ConversationId; readonly entryId?: EntryId | undefined }
   | { readonly kind: "new" }
   | { readonly kind: "search"; readonly filters: SearchFilters }
+  | { readonly kind: "terminal"; readonly sessionId?: string | undefined }
   | { readonly kind: "other" }
 
 const ID = /^[^/?#]+$/
@@ -105,11 +106,19 @@ export const parseRoute = (hash: string): Route => {
   if (/^#\/new\b/.test(hash)) return { kind: "new" }
   const search = /^#\/search\/?(?:\?(.*))?$/.exec(hash)
   if (search) return { kind: "search", filters: parseSearch(search[1] ?? "") }
+  const terminal = /^#\/terminal(?:\/([^/?#]+))?\/?$/.exec(hash)
+  if (terminal) {
+    const sessionId = terminal[1] === undefined ? undefined : decode(terminal[1])
+    return sessionId !== undefined && ID.test(sessionId) ? { kind: "terminal", sessionId } : { kind: "terminal" }
+  }
   return { kind: "other" }
 }
 
 export const chatHash = (conversationId: ConversationId, entryId?: EntryId | string | undefined): string =>
   `#/c/${encodeURIComponent(conversationId)}${entryId === undefined ? "" : `/e/${encodeURIComponent(entryId)}`}`
+
+export const terminalHash = (sessionId?: string | undefined): string =>
+  sessionId === undefined ? "#/terminal" : `#/terminal/${encodeURIComponent(sessionId)}`
 
 export const routeHash = (route: Route): string => {
   switch (route.kind) {
@@ -119,6 +128,8 @@ export const routeHash = (route: Route): string => {
       return "#/new"
     case "search":
       return searchHash(route.filters)
+    case "terminal":
+      return terminalHash(route.sessionId)
     case "other":
       return "#/"
   }

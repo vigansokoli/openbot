@@ -104,6 +104,24 @@ class TurnFailed extends Error {
   }
 }
 
+const MOCK_TERMINAL_SESSION = {
+  id: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21",
+  title: "Fix the flaky upload test",
+  cwd: "/home/maya/src/app",
+  gitBranch: "fix-upload-test",
+  lastModified: Date.now() - 4 * 60_000,
+} as const
+
+const MOCK_TERMINAL_ITEMS = [
+  { key: "m1:0", kind: "user", text: "The upload test fails one run in ten. Find out why." },
+  { key: "m2:0", kind: "tool", toolName: "Bash", text: "Run the upload test 20 times" },
+  {
+    key: "m3:0",
+    kind: "assistant",
+    text: "It fails when the **second chunk** arrives before the first one is written.",
+  },
+] as const
+
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(new Aborted())
@@ -2354,6 +2372,11 @@ export class MockBrain {
         })(),
       "rules.delete": ({ ruleId }) => sync(() => void this.rules.delete(ruleId))(),
       "usage.byBot": () => Effect.succeed([...this.usage.values()]),
+      "terminalSessions.list": () => Effect.succeed([MOCK_TERMINAL_SESSION]),
+      "terminalSessions.read": ({ sessionId }) =>
+        sessionId === MOCK_TERMINAL_SESSION.id
+          ? Effect.succeed({ session: MOCK_TERMINAL_SESSION, items: MOCK_TERMINAL_ITEMS, earlierOmitted: 0 })
+          : Effect.fail(new NotFound({ entity: "terminal session", id: sessionId })),
       // background tasks (D5.7): the offline mock runs none
       "tasks.list": () => Effect.succeed([]),
     }

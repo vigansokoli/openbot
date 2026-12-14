@@ -105,6 +105,7 @@ import {
 } from "./listeners.ts"
 import { HarnessProfilesLayer, type ProfileOptions } from "./profiles.ts"
 import { HarnessQuotasLayer } from "./quotas.ts"
+import { TerminalSessionsLayer } from "./terminalSessions.ts"
 import { HarnessSignInsLayer } from "./signIns.ts"
 import { InternalRoutes, PublicRoutes } from "./routes.ts"
 import { RpcHandlersLive } from "./rpc.ts"
@@ -475,7 +476,10 @@ export const ServerLive = (config: ServerConfigShape, options?: ServerOptions) =
       // 8b: added accounts (profiles.ts) and their plan limits (quotas.ts)
       Layer.provideMerge(
         Layer.merge(
-          Layer.provideMerge(HarnessQuotasLayer(), HarnessProfilesLayer(options?.profiles)),
+          Layer.provideMerge(
+            Layer.merge(HarnessQuotasLayer(), TerminalSessionsLayer()),
+            HarnessProfilesLayer(options?.profiles),
+          ),
           HarnessSignInsLayer(),
         ),
       ),

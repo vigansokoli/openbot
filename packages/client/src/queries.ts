@@ -132,3 +132,9 @@ export const tasksQueryAtom = Atom.family((botId: BotId) =>
 export const taskDetailAtom = Atom.family((taskId: TaskId) =>
   OpenBotClient.query("tasks.get", { taskId }, { reactivityKeys: [Keys.tasks] }),
 )
+
+export const terminalSessionsAtom = OpenBotClient.query("terminalSessions.list", undefined)
+
+export const terminalTranscriptAtom = Atom.family((sessionId: string) =>
+  OpenBotClient.query("terminalSessions.read", { sessionId }),
+)

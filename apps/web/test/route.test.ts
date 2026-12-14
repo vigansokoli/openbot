@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import type { BotId, ConversationId, EntryId } from "@openbot/contracts"
 import { DEFAULT_SEARCH_TYPES, searchFilters, type SearchFilters } from "@openbot/app-model"
-import { chatHash, parseRoute, parseSearch, routeHash, searchHash } from "../src/app/route.ts"
+import { chatHash, parseRoute, parseSearch, routeHash, searchHash, terminalHash } from "../src/app/route.ts"
 
 const cnv = "cnv_01ABC" as ConversationId
 const ent = "ent_01XYZ" as EntryId
@@ -117,5 +117,27 @@ describe("search routes", () => {
     expect(parseRoute(hash)).toEqual({ kind: "search", filters: { ...filters, types: ["messages", "steps"] } })
     expect(searchHash({ ...searchFilters("hi"), types: [...DEFAULT_SEARCH_TYPES].reverse() })).toBe("#/search?q=hi")
     expect(routeHash({ kind: "search", filters: searchFilters("a b") })).toBe("#/search?q=a+b")
+  })
+})
+
+describe("terminal session routes", () => {
+  test("the list and one session", () => {
+    expect(parseRoute("#/terminal")).toEqual({ kind: "terminal" })
+    expect(parseRoute("#/terminal/")).toEqual({ kind: "terminal" })
+    expect(parseRoute("#/terminal/3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21")).toEqual({
+      kind: "terminal",
+      sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21",
+    })
+  })
+
+  test("round trip", () => {
+    expect(routeHash({ kind: "terminal" })).toBe("#/terminal")
+    expect(routeHash({ kind: "terminal", sessionId: "abc" })).toBe("#/terminal/abc")
+    expect(parseRoute(terminalHash("abc"))).toEqual({ kind: "terminal", sessionId: "abc" })
+  })
+
+  test("other hashes that start alike are not terminal routes", () => {
+    expect(parseRoute("#/terminals")).toEqual({ kind: "other" })
+    expect(parseRoute("#/terminal/a/b")).toEqual({ kind: "other" })
   })
 })

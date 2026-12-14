@@ -9,7 +9,7 @@ import { botsAtom, settingsAtom } from "@openbot/client"
 import { AsyncResult } from "effect/reactivity"
 import type { DetailsTab, SettingsPage } from "../contracts.ts"
 import { isPhoneNow } from "./layout.ts"
-import { chatHash, parseRoute, searchHash } from "./route.ts"
+import { chatHash, parseRoute, searchHash, terminalHash } from "./route.ts"
 
 // ---------------------------------------------------------------------------------------------
 // Atoms
@@ -54,6 +54,13 @@ export const jumpTargetAtom: Atom.Writable<JumpTarget | null> = Atom.make<JumpTa
 export const searchViewAtom: Atom.Writable<SearchFilters | null> = Atom.make<SearchFilters | null>(
   bootRoute.kind === "search" ? bootRoute.filters : null,
 ).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/searchView"))
+
+export interface TerminalViewState {
+  readonly sessionId?: string | undefined
+}
+export const terminalViewAtom: Atom.Writable<TerminalViewState | null> = Atom.make<TerminalViewState | null>(
+  bootRoute.kind === "terminal" ? { sessionId: bootRoute.sessionId } : null,
+).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/terminalView"))
 
 /** The in-chat Find bar (Cmd/Ctrl+F) of one chat; `nonce` refocuses it when asked again. */
 export const findBarAtom: Atom.Writable<{ readonly conversationId: ConversationId; readonly nonce: number } | null> =
@@ -183,12 +190,14 @@ export const useSelection = () => {
   const [home, setHome] = useAtom(phoneHomeAtom)
   const setJump = useAtomSet(jumpTargetAtom)
   const [search, setSearch] = useAtom(searchViewAtom)
+  const [terminal, setTerminal] = useAtom(terminalViewAtom)
   const bots = useAtomValue(botsAtom)
   const select = useCallback(
     (id: ConversationId | null, options?: SelectOptions) => {
       if (conversationId && conversationId !== id) setPrevious(conversationId)
       set(id)
       if (search !== null) setSearch(null)
+      if (terminal !== null) setTerminal(null)
       const entryId = id === null ? undefined : options?.entryId
       if (id !== null && entryId !== undefined) {
         setJump({
@@ -202,16 +211,17 @@ export const useSelection = () => {
       if (home) setHome(false)
       showHash(id ? chatHash(id, entryId) : "#/new", home)
     },
-    [conversationId, set, setPrevious, home, setHome, setJump, search, setSearch],
+    [conversationId, set, setPrevious, home, setHome, setJump, search, setSearch, terminal, setTerminal],
   )
   /** Shows the Search view with `filters` (the selected chat stays selected under it). */
   const openSearch = useCallback(
     (filters: SearchFilters) => {
       setSearch(filters)
+      setTerminal(null)
       if (home) setHome(false)
       showHash(searchHash(filters), home)
     },
-    [setSearch, home, setHome],
+    [setSearch, setTerminal, home, setHome],
   )
   /** Leaves the Search view for the selected chat (or New chat). */
   const closeSearch = useCallback(() => {
@@ -226,7 +236,20 @@ export const useSelection = () => {
     },
     [bots, select],
   )
-  return { conversationId, select, selectBot, search, openSearch, closeSearch }
+  const openTerminal = useCallback(
+    (sessionId?: string | undefined) => {
+      setTerminal({ sessionId })
+      setSearch(null)
+      if (home) setHome(false)
+      showHash(terminalHash(sessionId), home)
+    },
+    [setTerminal, setSearch, home, setHome],
+  )
+  const closeTerminal = useCallback(() => {
+    setTerminal(null)
+    showHash(conversationId ? chatHash(conversationId) : "#/new", home)
+  }, [setTerminal, conversationId, home])
+  return { conversationId, select, selectBot, search, openSearch, closeSearch, terminal, openTerminal, closeTerminal }
 }
 
 /**

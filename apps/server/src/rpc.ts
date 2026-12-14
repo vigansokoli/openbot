@@ -55,6 +55,7 @@ import { Hark } from "./hark.ts"
 import { Ntfy } from "./ntfy.ts"
 import { HarnessProfiles } from "./profiles.ts"
 import { HarnessQuotas } from "./quotas.ts"
+import { TerminalSessions } from "./terminalSessions.ts"
 import { HarnessSignIns } from "./signIns.ts"
 import { SpeechToText } from "./stt/service.ts"
 import { VoiceCalls } from "./voice/service.ts"
@@ -172,6 +173,7 @@ export const RpcHandlersLive = OpenBotRpcs.toLayer(
     const profiles = yield* HarnessProfiles
     const signIns = yield* HarnessSignIns
     const quotas = yield* HarnessQuotas
+    const terminalSessions = yield* TerminalSessions
     const nodes = yield* NodeDirectory
     const nodeAdmin = yield* NodeAdmin
     const computer = yield* ComputerPort
@@ -491,6 +493,8 @@ export const RpcHandlersLive = OpenBotRpcs.toLayer(
         "ntfy.setQuietAtComputer": ({ quiet }) => owner("ntfy.setQuietAtComputer", ntfy.setQuietAtComputer(quiet)),
 
         // ---------------------------------------------------------------- usage
+        "terminalSessions.list": () => owner("terminalSessions.list", terminalSessions.list),
+        "terminalSessions.read": ({ sessionId }) => owner("terminalSessions.read", terminalSessions.read(sessionId)),
         "usage.byBot": ({ sinceMs }) => owner("usage.byBot", usage.byBot({ sinceMs })),
       }),
     )

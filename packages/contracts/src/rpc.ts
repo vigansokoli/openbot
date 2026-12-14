@@ -73,6 +73,7 @@ import {
   TranscriptWindow,
 } from "./stream.ts"
 import { Task, TaskDetail } from "./task.ts"
+import { TerminalSession, TerminalTranscript } from "./terminal.ts"
 import { Attachment, MessageDelivery, Turn } from "./transcript.ts"
 
 // ---------------------------------------------------------------------------- errors (architecture §6)
@@ -809,6 +810,14 @@ export class OpenBotRpcs extends RpcGroup.make(
     payload: { quiet: Schema.Boolean },
     success: NtfyStatus,
     error: errors(Unavailable),
+  }),
+
+  // terminal sessions
+  Rpc.make("terminalSessions.list", { success: Schema.Array(TerminalSession), error: errors() }),
+  Rpc.make("terminalSessions.read", {
+    payload: { sessionId: NonEmptyString },
+    success: TerminalTranscript,
+    error: Missing,
   }),
 
   // usage

@@ -25,6 +25,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  SquareTerminal,
   Sun,
   SunMoon,
   Trash2,
@@ -646,10 +647,11 @@ export interface SidebarProps {
   readonly compact: boolean
   readonly onToggleCompact: () => void
   readonly onSearch: () => void
+  readonly onTerminal: () => void
   readonly onNewChat: () => void
 }
 
-export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: SidebarProps): ReactNode {
+export function Sidebar({ compact, onToggleCompact, onSearch, onTerminal, onNewChat }: SidebarProps): ReactNode {
   const roster = useRoster()
   const { conversationId, select } = useSelection()
   const dialogs = useDialogs()
@@ -732,6 +734,14 @@ export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: Sideb
           </div>
           <span className="flex-1" />
           <IconButton icon={Search} label="Search" size={44} variant="elevated" onClick={onSearch} />
+          <IconButton
+            icon={SquareTerminal}
+            label="Terminal sessions"
+            size={44}
+            variant="elevated"
+            onClick={onTerminal}
+            data-testid="terminal-sessions-open"
+          />
           <IconButton icon={Plus} label="New chat" size={44} variant="elevated" onClick={onNewChat} />
         </div>
       ) : (
@@ -750,6 +760,13 @@ export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: Sideb
             title={`Search (${modKey}K)`}
             variant="elevated"
             onClick={onSearch}
+          />
+          <IconButton
+            icon={SquareTerminal}
+            label="Terminal sessions"
+            variant="elevated"
+            onClick={onTerminal}
+            data-testid="terminal-sessions-open"
           />
           <IconButton
             icon={Plus}
