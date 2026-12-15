@@ -193,6 +193,30 @@ describe("TerminalSessions.read", () => {
     expect(Exit.isSuccess(exit) && exit.value).toEqual(["older", "newer"])
   })
 
+  test("when the newer copy goes away, the older copy is cached in its place", async () => {
+    let reads = 0
+    let workHolds = true
+    const reader: TerminalSessionReader = {
+      list: async () => [],
+      read: async (dir) => {
+        reads++
+        return dir === WORK ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")
+      },
+      version: async (dir) => (dir === WORK && !workHolds ? undefined : "v1"),
+    }
+    const exit = await run(reader, [profile("work", WORK)], (s) =>
+      Effect.gen(function* () {
+        const before = yield* s.read(ID_B)
+        workHolds = false
+        const after = yield* s.read(ID_B)
+        const readsAfterSwitch = reads
+        const again = yield* s.read(ID_B)
+        return [before.session.title, after.session.title, again.session.title, reads - readsAfterSwitch]
+      }),
+    )
+    expect(Exit.isSuccess(exit) && exit.value).toEqual(["newer", "older", "older", 0])
+  })
+
   test("concurrent reads of one session share one read", async () => {
     let reads = 0
     const reader: TerminalSessionReader = {

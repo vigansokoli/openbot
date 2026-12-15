@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -67,6 +67,20 @@ describe("terminal sessions read through the SDK in a child process", () => {
   test("a session held by another config dir is not found", async () => {
     expect(await readClaudeTerminalSession(first, ID_B)).toBeUndefined()
     expect(await readClaudeTerminalSession(second, ID_B)).toBeDefined()
+  })
+
+  test("a config dir without sessions has no version", async () => {
+    expect(await claudeTerminalSessionVersion(join(first, "missing"), ID_A)).toBeUndefined()
+  })
+
+  test("a config dir that cannot be read is an error, not a missing session", async () => {
+    const locked = configDirWith(ID_A, "Locked")
+    chmodSync(join(locked, "projects"), 0o000)
+    try {
+      await expect(claudeTerminalSessionVersion(locked, ID_A)).rejects.toThrow()
+    } finally {
+      chmodSync(join(locked, "projects"), 0o755)
+    }
   })
 
   test("the version stays while the file is unchanged, and changes when it grows", async () => {

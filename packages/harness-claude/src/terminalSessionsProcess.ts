@@ -57,14 +57,24 @@ export const readClaudeTerminalSession = async (
 ): Promise<TerminalTranscriptType | undefined> =>
   decodeTranscript(await runReader(configDir, ["read", sessionId, String(TERMINAL_TRANSCRIPT_LIMIT)], env)) ?? undefined
 
+const ABSENT = new Set(["ENOENT", "ENOTDIR"])
+
+const unlessAbsent =
+  <A>(absent: A) =>
+  (error: unknown): A => {
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
+    if (typeof code === "string" && ABSENT.has(code)) return absent
+    throw error
+  }
+
 export const claudeTerminalSessionVersion = async (
   configDir: string,
   sessionId: string,
 ): Promise<string | undefined> => {
   const projects = join(configDir, "projects")
-  const folders = await readdir(projects).catch(() => [])
+  const folders = await readdir(projects).catch(unlessAbsent<Array<string>>([]))
   for (const folder of folders) {
-    const file = await stat(join(projects, folder, `${sessionId}.jsonl`)).catch(() => undefined)
+    const file = await stat(join(projects, folder, `${sessionId}.jsonl`)).catch(unlessAbsent(undefined))
     if (file?.isFile()) return `${file.mtimeMs}:${file.size}`
   }
   return undefined

@@ -81,15 +81,20 @@ export const TerminalSessionsLayer = (options?: {
       }
 
       const inFlight = new Map<string, ReturnType<typeof readCopies>>()
-      const cached = new Map<string, { readonly key: string; readonly transcript: TerminalTranscript }>()
+      const cached = new Map<
+        string,
+        { readonly key: string; readonly readNumber: number; readonly transcript: TerminalTranscript }
+      >()
+      let readsStarted = 0
 
       const readShared = (key: string, copies: ReadonlyArray<HeldCopy>, sessionId: string) => {
         const running = inFlight.get(key)
         if (running !== undefined) return running
+        const readNumber = readsStarted++
         const started = readCopies(copies, sessionId)
           .then((result) => {
             if (result.transcript !== undefined && result.failures.length === 0)
-              remember(sessionId, key, result.transcript)
+              remember(sessionId, key, readNumber, result.transcript)
             return result
           })
           .finally(() => inFlight.delete(key))
@@ -97,11 +102,11 @@ export const TerminalSessionsLayer = (options?: {
         return started
       }
 
-      const remember = (sessionId: string, key: string, transcript: TerminalTranscript) => {
+      const remember = (sessionId: string, key: string, readNumber: number, transcript: TerminalTranscript) => {
         const known = cached.get(sessionId)
-        if (known !== undefined && known.transcript.session.lastModified > transcript.session.lastModified) return
+        if (known !== undefined && known.readNumber > readNumber) return
         cached.delete(sessionId)
-        cached.set(sessionId, { key, transcript })
+        cached.set(sessionId, { key, readNumber, transcript })
         for (const oldest of cached.keys()) {
           if (cached.size <= CACHED_TRANSCRIPTS) break
           cached.delete(oldest)
