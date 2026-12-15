@@ -10,6 +10,7 @@ import {
   type TerminalTranscript,
 } from "@openbot/contracts"
 import { BotService, CurrentProfile, DataDir } from "@openbot/core"
+import type { TerminalSessionModel } from "@openbot/harness-claude"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { HarnessProfiles } from "../src/profiles.ts"
 import {
@@ -73,6 +74,7 @@ describe("TerminalSessions.list", () => {
         return [session(ID_B, 200, "older copy"), session(ID_C, 250)]
       },
       read: async () => undefined,
+      model: async () => ({}),
       version: async () => undefined,
     }
     const exit = await run(reader, [profile("default", CANONICAL), profile("work", `${WORK}/`)], (s) => s.list)
@@ -90,6 +92,7 @@ describe("TerminalSessions.list", () => {
         return [session(ID_A, 100)]
       },
       read: async () => undefined,
+      model: async () => ({}),
       version: async () => undefined,
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.list)
@@ -115,6 +118,7 @@ describe("TerminalSessions.read", () => {
     const reader: TerminalSessionReader = {
       list: async () => [],
       read: async (dir, id) => (dir === WORK && id === ID_C ? transcript : undefined),
+      model: async () => ({}),
       version: async (dir) => (dir === WORK ? "v1" : undefined),
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_C))
@@ -126,6 +130,7 @@ describe("TerminalSessions.read", () => {
       const reader: TerminalSessionReader = {
         list: async () => [],
         read: async (dir) => (dir === newerIn ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")),
+        model: async () => ({}),
         version: async () => "v1",
       }
       const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
@@ -136,6 +141,7 @@ describe("TerminalSessions.read", () => {
     const reader: TerminalSessionReader = {
       list: async () => [],
       read: async () => transcriptOf(ID_B, 1),
+      model: async () => ({}),
       version: async (dir) => {
         if (dir === CANONICAL) throw new Error("permission denied")
         return "v1"
@@ -152,6 +158,7 @@ describe("TerminalSessions.read", () => {
         if (dir === CANONICAL) throw new Error("reader crashed")
         return transcriptOf(ID_B, 1)
       },
+      model: async () => ({}),
       version: async () => "v1",
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
@@ -167,6 +174,7 @@ describe("TerminalSessions.read", () => {
         reads++
         return transcriptOf(ID_A, reads)
       },
+      model: async () => ({}),
       version: async (dir) => (dir === CANONICAL ? version : undefined),
     }
     const exit = await run(reader, [], (s) =>
@@ -192,6 +200,7 @@ describe("TerminalSessions.read", () => {
         if (canonicalReads === 1) throw new Error("reader crashed")
         return transcriptOf(ID_B, 200, "newer")
       },
+      model: async () => ({}),
       version: async () => "v1",
     }
     const exit = await run(reader, [profile("work", WORK)], (s) =>
@@ -213,6 +222,7 @@ describe("TerminalSessions.read", () => {
         reads++
         return dir === WORK ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")
       },
+      model: async () => ({}),
       version: async (dir) => (dir === WORK && !workHolds ? undefined : "v1"),
     }
     const exit = await run(reader, [profile("work", WORK)], (s) =>
@@ -237,6 +247,7 @@ describe("TerminalSessions.read", () => {
         await new Promise((done) => setTimeout(done, 20))
         return transcriptOf(ID_A, 1)
       },
+      model: async () => ({}),
       version: async (dir) => (dir === CANONICAL ? "v1" : undefined),
     }
     const exit = await run(reader, [], (s) =>
@@ -250,6 +261,7 @@ describe("TerminalSessions.read", () => {
     const reader: TerminalSessionReader = {
       list: async () => [],
       read: async () => undefined,
+      model: async () => ({}),
       version: async () => undefined,
     }
     const exit = await run(reader, [], (s) => s.read(ID_A))
@@ -264,6 +276,7 @@ describe("TerminalSessions.read", () => {
         calls++
         return transcriptOf(ID_A, 1)
       },
+      model: async () => ({}),
       version: async () => {
         calls++
         return "v1"
@@ -287,10 +300,29 @@ describe("continuing a terminal session in OpenBot", () => {
       }),
   } as unknown as BotService["Service"])
 
+  test("the bot gets the model and effort of the session's last reply", async () => {
+    created.length = 0
+    const exit = await continueWith(
+      readerHolding("/home/maya/src/app", "Fix the flaky upload test", WORK, {
+        model: "claude-opus-5-5",
+        effort: "high",
+      }),
+      [profile("work", `${WORK}/`)],
+    )
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(created[0]?.input.harness).toEqual({
+      kind: "claude",
+      profileId: "work",
+      model: "claude-opus-5-5",
+      effort: "high",
+    })
+  })
+
   const readerHolding = (
     cwd: string | undefined,
     title = "Fix the flaky upload test",
     holder = WORK,
+    lastReply: TerminalSessionModel = {},
   ): TerminalSessionReader => ({
     list: async () => [],
     read: async (_dir, id) => ({
@@ -299,6 +331,7 @@ describe("continuing a terminal session in OpenBot", () => {
       earlierOmitted: 0,
     }),
     version: async (dir) => (dir === holder ? "v1" : undefined),
+    model: async () => lastReply,
   })
 
   const continueWith = (reader: TerminalSessionReader, profiles: ReadonlyArray<HarnessProfile>) =>

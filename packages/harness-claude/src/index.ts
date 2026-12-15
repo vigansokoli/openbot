@@ -34,6 +34,8 @@ export { openClaudeSession, type SessionDeps } from "./Session.ts"
 export { toTerminalItems, toTerminalSession } from "./terminalSessions.ts"
 export {
   listClaudeTerminalSessions,
+  claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
   readClaudeTerminalSession,
+  type TerminalSessionModel,
 } from "./terminalSessionsProcess.ts"

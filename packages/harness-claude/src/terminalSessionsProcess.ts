@@ -64,25 +64,55 @@ const isAbsent = (error: unknown): boolean => {
   return typeof code === "string" && ABSENT.has(code)
 }
 
-export const claudeTerminalSessionVersion = async (
-  configDir: string,
-  sessionId: string,
-): Promise<string | undefined> => {
+const sessionFiles = async (configDir: string, sessionId: string) => {
   const projects = join(configDir, "projects")
   const folders = await readdir(projects).catch((error: unknown) => {
     if (isAbsent(error)) return []
     throw error
   })
   let firstFailure: unknown
+  const files: Array<{ readonly path: string; readonly version: string }> = []
   for (const folder of folders) {
-    const file = await stat(join(projects, folder, `${sessionId}.jsonl`)).catch((error: unknown) => {
+    const path = join(projects, folder, `${sessionId}.jsonl`)
+    const file = await stat(path).catch((error: unknown) => {
       if (!isAbsent(error)) firstFailure ??= error
       return undefined
     })
-    if (file?.isFile()) return `${file.mtimeMs}:${file.size}`
+    if (file?.isFile()) files.push({ path, version: `${file.mtimeMs}:${file.size}` })
   }
-  if (firstFailure !== undefined) throw firstFailure
-  return undefined
+  if (files.length === 0 && firstFailure !== undefined) throw firstFailure
+  return files.length === 1 ? files[0] : undefined
+}
+
+export const claudeTerminalSessionVersion = async (configDir: string, sessionId: string): Promise<string | undefined> =>
+  (await sessionFiles(configDir, sessionId))?.version
+
+export interface TerminalSessionModel {
+  readonly model?: string
+  readonly effort?: string
+}
+
+const LastReply = Schema.Struct({
+  type: Schema.Literal("assistant"),
+  effort: Schema.optionalKey(Schema.String),
+  message: Schema.Struct({ model: Schema.String }),
+})
+const decodeLastReply = Schema.decodeUnknownOption(Schema.fromJsonString(LastReply))
+
+export const claudeTerminalSessionModel = async (
+  configDir: string,
+  sessionId: string,
+): Promise<TerminalSessionModel> => {
+  const file = await sessionFiles(configDir, sessionId)
+  if (file === undefined) return {}
+  const lines = (await readFile(file.path, "utf8")).split("\n")
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const reply = decodeLastReply(lines[i]!)
+    if (reply._tag === "None" || reply.value.message.model === "<synthetic>") continue
+    const { model } = reply.value.message
+    return reply.value.effort === undefined ? { model } : { model, effort: reply.value.effort }
+  }
+  return {}
 }
 
 const processStartOf = async (pid: number): Promise<string | undefined> => {

@@ -8,9 +8,11 @@ import {
 import { BotService, DataDir, isInsideWorkspace, MAX_BOT_NAME_LENGTH } from "@openbot/core"
 import {
   canonicalClaudeDir,
+  claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
   listClaudeTerminalSessions,
   readClaudeTerminalSession,
+  type TerminalSessionModel,
 } from "@openbot/harness-claude"
 import { Context, Effect, Layer } from "effect"
 import { resolve } from "node:path"
@@ -23,12 +25,14 @@ export interface TerminalSessionReader {
   readonly list: (configDir: string) => Promise<ReadonlyArray<TerminalSession>>
   readonly read: (configDir: string, sessionId: string) => Promise<TerminalTranscript | undefined>
   readonly version: (configDir: string, sessionId: string) => Promise<string | undefined>
+  readonly model: (configDir: string, sessionId: string) => Promise<TerminalSessionModel>
 }
 
 const liveReader: TerminalSessionReader = {
   list: (configDir) => listClaudeTerminalSessions(configDir),
   read: (configDir, sessionId) => readClaudeTerminalSession(configDir, sessionId),
   version: claudeTerminalSessionVersion,
+  model: claudeTerminalSessionModel,
 }
 
 interface HeldCopy {
@@ -55,6 +59,7 @@ export interface TerminalSessionsShape {
   readonly list: Effect.Effect<ReadonlyArray<TerminalSession>>
   readonly read: (sessionId: string) => Effect.Effect<TerminalTranscript, NotFound>
   readonly locate: (sessionId: string) => Effect.Effect<HeldTranscript, NotFound>
+  readonly modelOf: (configDir: string, sessionId: string) => Effect.Effect<TerminalSessionModel>
 }
 
 export class TerminalSessions extends Context.Service<TerminalSessions, TerminalSessionsShape>()(
@@ -182,7 +187,14 @@ export const TerminalSessionsLayer = (options?: {
 
       const read = (sessionId: string) => Effect.map(locate(sessionId), (held) => held.transcript)
 
-      return { list, read, locate }
+      const modelOf = (configDir: string, sessionId: string) =>
+        Effect.tryPromise(() => reader.model(configDir, sessionId)).pipe(
+          Effect.catch((error) =>
+            Effect.as(Effect.logWarning(`Could not read the model of terminal session ${sessionId}`, error), {}),
+          ),
+        )
+
+      return { list, read, locate, modelOf }
     }),
   )
 
@@ -205,10 +217,11 @@ export const continueTerminalSession = (sessionId: string) =>
       return yield* new InvalidInput({
         message: `This session belongs to the Claude account in ${configDir}. Add that account in Settings › Accounts first.`,
       })
+    const lastReply = yield* terminalSessions.modelOf(configDir, sessionId)
     return yield* bots.create(
       {
         name: title.slice(0, MAX_BOT_NAME_LENGTH).trim(),
-        harness: { kind: "claude", profileId: account.id },
+        harness: { kind: "claude", profileId: account.id, ...lastReply },
         clientNonce: `terminal-session-${sessionId}`,
       },
       { introduce: false, terminalSession: { sessionId, cwd } },

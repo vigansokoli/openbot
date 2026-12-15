@@ -8,6 +8,7 @@ import { makeClaudeDriver } from "../src/Driver.ts"
 import { tempDir } from "./support.ts"
 import {
   claudeSessionOpenInTerminal,
+  claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
   listClaudeTerminalSessions,
   readClaudeTerminalSession,
@@ -111,6 +112,32 @@ describe("terminal sessions read through the SDK in a child process", () => {
     expect(await claudeTerminalSessionVersion(first, ID_B)).toBeUndefined()
     writeFileSync(join(first, "projects", "-tmp-app", `${ID_A}.jsonl`), "\n", { flag: "a" })
     expect(await claudeTerminalSessionVersion(first, ID_A)).not.toBe(before)
+  })
+
+  test("the model and effort come from the last real reply, not a synthetic one", async () => {
+    const root = configDirWith(ID_A, "Fixture question")
+    const reply = (model: string, effort?: string) =>
+      JSON.stringify({
+        type: "assistant",
+        sessionId: ID_A,
+        ...(effort ? { effort } : {}),
+        message: { role: "assistant", model, content: [] },
+      })
+    writeFileSync(
+      join(root, "projects", "-tmp-app", `${ID_A}.jsonl`),
+      [reply("claude-sonnet-5-5", "low"), reply("claude-opus-5-5", "high"), reply("<synthetic>"), ""].join("\n"),
+      { flag: "a" },
+    )
+    expect(await claudeTerminalSessionModel(root, ID_A)).toEqual({ model: "claude-opus-5-5", effort: "high" })
+    expect(await claudeTerminalSessionModel(first, ID_A)).toEqual({})
+  })
+
+  test("a session id held by two project folders of one account is not found", async () => {
+    const root = configDirWith(ID_A, "Fixture question")
+    const copy = join(root, "projects", "-tmp-elsewhere")
+    mkdirSync(copy)
+    writeFileSync(join(copy, `${ID_A}.jsonl`), readFileSync(join(root, "projects", "-tmp-app", `${ID_A}.jsonl`)))
+    expect(await claudeTerminalSessionVersion(root, ID_A)).toBeUndefined()
   })
 })
 
