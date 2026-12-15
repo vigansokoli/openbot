@@ -73,7 +73,22 @@ describe("terminal sessions read through the SDK in a child process", () => {
     expect(await claudeTerminalSessionVersion(join(first, "missing"), ID_A)).toBeUndefined()
   })
 
-  test("a config dir that cannot be read is an error, not a missing session", async () => {
+  const asRoot = process.getuid?.() === 0
+
+  test.skipIf(asRoot)("a project folder that cannot be read does not hide a session in another folder", async () => {
+    const mixed = configDirWith(ID_A, "Beside a locked folder")
+    const locked = join(mixed, "projects", "-locked")
+    mkdirSync(locked)
+    chmodSync(locked, 0o000)
+    try {
+      expect(await claudeTerminalSessionVersion(mixed, ID_A)).toBeDefined()
+      await expect(claudeTerminalSessionVersion(mixed, ID_B)).rejects.toThrow()
+    } finally {
+      chmodSync(locked, 0o755)
+    }
+  })
+
+  test.skipIf(asRoot)("a config dir that cannot be read is an error, not a missing session", async () => {
     const locked = configDirWith(ID_A, "Locked")
     chmodSync(join(locked, "projects"), 0o000)
     try {

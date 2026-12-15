@@ -59,23 +59,28 @@ export const readClaudeTerminalSession = async (
 
 const ABSENT = new Set(["ENOENT", "ENOTDIR"])
 
-const unlessAbsent =
-  <A>(absent: A) =>
-  (error: unknown): A => {
-    const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
-    if (typeof code === "string" && ABSENT.has(code)) return absent
-    throw error
-  }
+const isAbsent = (error: unknown): boolean => {
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
+  return typeof code === "string" && ABSENT.has(code)
+}
 
 export const claudeTerminalSessionVersion = async (
   configDir: string,
   sessionId: string,
 ): Promise<string | undefined> => {
   const projects = join(configDir, "projects")
-  const folders = await readdir(projects).catch(unlessAbsent<Array<string>>([]))
+  const folders = await readdir(projects).catch((error: unknown) => {
+    if (isAbsent(error)) return []
+    throw error
+  })
+  let firstFailure: unknown
   for (const folder of folders) {
-    const file = await stat(join(projects, folder, `${sessionId}.jsonl`)).catch(unlessAbsent(undefined))
+    const file = await stat(join(projects, folder, `${sessionId}.jsonl`)).catch((error: unknown) => {
+      if (!isAbsent(error)) firstFailure ??= error
+      return undefined
+    })
     if (file?.isFile()) return `${file.mtimeMs}:${file.size}`
   }
+  if (firstFailure !== undefined) throw firstFailure
   return undefined
 }
