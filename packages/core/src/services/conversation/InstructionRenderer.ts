@@ -215,8 +215,11 @@ export const InstructionRendererLive: Layer.Layer<
         return assembleInstructions({
           base: renderBase(bot, placement, botSearch),
           persona: bot.instructions,
-          team: renderTeam(bot, team),
-          groups: renderGroups(bot, groups, team),
+          team:
+            bot.terminalSession === undefined
+              ? renderTeam(bot, team)
+              : "You continue the owner's terminal session and work only with the owner: other Bots cannot reach you.",
+          groups: bot.terminalSession === undefined ? renderGroups(bot, groups, team) : "",
           memoryIndex,
           placement: [placement.promptAppend, folders].filter((part) => part.trim() !== "").join("\n"),
           slack:

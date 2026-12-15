@@ -1199,6 +1199,18 @@ const installSkill = defineTool({
           ? [yield* bots.get(ctx.tool.claims.botId).pipe(Effect.orDie)]
           : yield* Effect.forEach(args.bots, (ref) => bots.resolve(ref))
       const preview = yield* skills.preview(args.id).pipe(Effect.mapError(installFailed))
+      const linkedHolder = (yield* bots.list).find(
+        (bot) =>
+          bot.terminalSession !== undefined &&
+          bot.id !== ctx.tool.claims.botId &&
+          bot.skills.includes(preview.name as SkillName),
+      )
+      if (preview.replaces && linkedHolder !== undefined)
+        return yield* Effect.fail(
+          new ToolRefusal({
+            message: `@${linkedHolder.name} continues the owner's terminal session and uses “${preview.name}”, so only the owner can replace it.`,
+          }),
+        )
       const who = targets.map((bot) => (bot.id === ctx.tool.claims.botId ? "you" : `@${bot.name}`)).join(", ")
       yield* approve(
         ctx,
@@ -1219,6 +1231,7 @@ const installSkill = defineTool({
         .install(
           preview.id,
           targets.map((bot) => bot.id),
+          preview.name as SkillName,
         )
         .pipe(Effect.mapError(installFailed))
       const forSelf = targets.some((bot) => bot.id === ctx.tool.claims.botId)

@@ -1674,7 +1674,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
 
     const handBackTerminalSession = locked(
       Effect.gen(function* () {
-        if (state.active !== undefined || state.control || state.queue.length > 0) return
+        if (state.session === undefined || state.active !== undefined || state.control || state.queue.length > 0) return
         const bot = yield* orDie(deps.bots.get(botId))
         if (Option.isSome(bot) && bot.value.terminalSession !== undefined)
           yield* dropSession("handed back to the terminal")
@@ -1687,9 +1687,9 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         if (next === "exit") return
         if (next !== undefined) {
           yield* runTurn(next)
-          yield* handBackTerminalSession
           continue
         }
+        yield* handBackTerminalSession
         if (Option.isSome(yield* waitForWork(compactMs))) continue
         yield* compactBeforeSleep
         if (Option.isSome(yield* waitForWork(idleMs - compactMs))) continue

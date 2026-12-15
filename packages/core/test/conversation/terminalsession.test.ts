@@ -241,6 +241,35 @@ describe("a bot linked to a terminal session", () => {
     expect(out.newDmEntries).toBe(0)
   })
 
+  test("the linked bot cannot message other bots, because they cannot answer it", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const driver = yield* TestDriver
+        const messaging = yield* Messaging
+        const bot = yield* linkedBot
+        const bob = yield* createBot("Bob")
+        const refused: Array<string> = []
+        yield* driver.setBehavior(bot.id, (turn) =>
+          Effect.gen(function* () {
+            const error = yield* Effect.orDie(
+              Effect.flip(
+                messaging.messageBot({ ...turn.tool, callId: "l1" }, { to: "Bob", text: "help", urgency: "urgent" }),
+              ),
+            )
+            refused.push(error._tag)
+            yield* turn.complete("end_turn")
+          }),
+        )
+        yield* send(bot.directConversationId, "ask Bob")
+        yield* settled(bot.directConversationId)
+        return { refused, bobTurns: yield* turnsOf(bob.directConversationId) }
+      }),
+      appLayer(),
+    )
+    expect(out.refused).toEqual(["InvalidInput"])
+    expect(out.bobTurns).toEqual([])
+  })
+
   test("the result of the bot's own background task reaches it in its chat", async () => {
     const out = await runTest(
       Effect.gen(function* () {

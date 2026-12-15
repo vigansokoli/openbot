@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { BotId, HarnessApprovalRequest, Routine, RoutineId, SkillName } from "@openbot/contracts"
+import type { Bot, BotId, HarnessApprovalRequest, Routine, RoutineId, SkillName } from "@openbot/contracts"
 import { BotService, NodeDirectory, Notifier, Orchestrator, RoutineScheduler, SkillService } from "@openbot/core"
 import { makeBot, makeClaims } from "@openbot/core/testing"
 import { NodeUnavailable, PathDenied } from "@openbot/node-protocol"
@@ -460,7 +460,7 @@ describe("bot tools", () => {
     }
     const asked: Array<HarnessApprovalRequest> = []
     const installs: Array<[string, ReadonlyArray<string>]> = []
-    const layer = (decision: "allow-once" | "deny", offline = false) =>
+    const layer = (decision: "allow-once" | "deny", offline = false, team: ReadonlyArray<Bot> = []) =>
       Layer.mergeAll(
         Layer.mock(SkillService, {
           search: () =>
@@ -479,7 +479,7 @@ describe("bot tools", () => {
               source: { kind: "skills.sh" as const, id: "x/y/react" },
             },
           ]),
-          preview: () => Effect.succeed(preview),
+          preview: () => Effect.succeed({ ...preview, replaces: team.length > 0 }),
           install: (id, botIds) =>
             Effect.sync(
               () => (
@@ -496,6 +496,7 @@ describe("bot tools", () => {
         Layer.mock(BotService, {
           get: () => Effect.succeed(makeBot({ id: BOT, name: "Alpha" })),
           resolve: (ref) => Effect.succeed(makeBot({ id: `bot_${ref.toLowerCase()}` as BotId, name: ref })),
+          list: Effect.succeed(team),
         }),
         Layer.mock(Orchestrator, {
           approveToolCall: (_tool, request) => Effect.sync(() => (asked.push(request), { decision })),
@@ -520,6 +521,16 @@ describe("bot tools", () => {
       "Installed release-notes for you; it loads from the next message on. Its instructions, to use it right away:\n\n1. Collect",
     )
     expect(installs).toEqual([["acme/skills/release-notes", [BOT]]])
+    const linked = {
+      ...makeBot({ id: "bot_upload" as BotId, name: "Upload fix", skills: ["release-notes" as SkillName] }),
+      terminalSession: { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: "/home/maya/src/app" },
+    }
+    expect(
+      textOf(
+        await callTool("install_skill", { id: "acme/skills/release-notes" }, layer("allow-once", false, [linked])),
+      ),
+    ).toStartWith("ERROR: @Upload fix continues the owner's terminal session")
+    expect(installs).toHaveLength(1)
     expect(asked.map((r) => [r.surface, r.title])).toEqual([
       ["skills", "Install the skill “release-notes” from skills.sh for Beta"],
       ["skills", "Install the skill “release-notes” from skills.sh for Alpha"],

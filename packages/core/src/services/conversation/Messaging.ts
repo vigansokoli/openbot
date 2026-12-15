@@ -117,6 +117,11 @@ export const MessagingLive: Layer.Layer<
     /** A teammate of `sender`: a Bot of its own profile. */
     const resolveBot = (sender: Bot, ref: string) =>
       Effect.gen(function* () {
+        if (sender.terminalSession !== undefined)
+          return yield* new InvalidInput({
+            message:
+              "You continue the owner's terminal session, so other Bots cannot answer you. Tell the owner instead.",
+          })
         const bot = findBotByRef(yield* orDie(bots.listIn(sender.ownerProfileId)), ref)
         if (bot === undefined) return yield* new NotFound({ entity: "bot", id: ref.trim() })
         if (bot.terminalSession !== undefined)
