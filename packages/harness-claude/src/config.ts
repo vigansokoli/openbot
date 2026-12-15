@@ -116,7 +116,7 @@ export const buildQueryOptions = (input: QueryOptionsInput): SdkOptions => {
   }
   const options: SdkOptions = {
     cwd: placement.harnessCwd,
-    env: input.env,
+    env: linkedToTerminal ? { ...input.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } : input.env,
     systemPrompt: {
       type: "preset",
       preset: "claude_code",

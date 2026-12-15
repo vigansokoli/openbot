@@ -314,6 +314,11 @@ const fail = (code: string, message: string, retryable = false): TurnFailure => 
 
 const SESSION_IN_TERMINAL = "session-in-terminal"
 
+const fromOwnerInDirectChat = (
+  bot: Bot,
+  active: { readonly conversationId: ConversationId; readonly deliveries: ReadonlyArray<Delivery> },
+) => active.conversationId === bot.directConversationId && active.deliveries.every((d) => d.kind === "user-message")
+
 /** Every delivery in it came from a voice call: the turn stays out of the chat. */
 const voiceTurn = (deliveries: ReadonlyArray<Delivery>): true | undefined =>
   deliveries.length > 0 && deliveries.every((d) => d.voice === true) ? true : undefined
@@ -681,9 +686,10 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
       Effect.gen(function* () {
         const native = yield* sessionRecord
         const resumeId =
-          Option.isSome(native) && native.value.driver === driver.kind && driver.capabilities.resume
+          bot.terminalSession?.sessionId ??
+          (Option.isSome(native) && native.value.driver === driver.kind && driver.capabilities.resume
             ? native.value.nativeSessionId
-            : undefined
+            : undefined)
         const first = yield* Effect.result(openOnce(bot, driver, config, resumeId))
         let open: OpenSession
         if (first._tag === "Success") {
@@ -735,7 +741,9 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           .get(bot.harness.kind, bot.harness.profileId)
           .pipe(Effect.mapError((e) => fail("harness-unavailable", e.message)))
         if (bot.terminalSession !== undefined && driver.sessionOpenInTerminal !== undefined) {
-          const inTerminal = yield* driver.sessionOpenInTerminal(bot.terminalSession.sessionId)
+          const inTerminal = yield* driver
+            .sessionOpenInTerminal(bot.terminalSession.sessionId)
+            .pipe(Effect.mapError((e) => fail(SESSION_IN_TERMINAL, e.message, true)))
           if (inTerminal)
             return yield* Effect.fail(
               fail(SESSION_IN_TERMINAL, "this session is open in a terminal. Close it there, then retry.", true),
@@ -776,7 +784,12 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
      * gets the images inline when it can see images, and any file that could not be copied by its
      * brain path.
      */
-    const receivedFilesOf = (open: OpenSession, conversationId: ConversationId, ids: ReadonlyArray<AttachmentId>) =>
+    const receivedFilesOf = (
+      open: OpenSession,
+      conversationId: ConversationId,
+      ids: ReadonlyArray<AttachmentId>,
+      workspaceOutsideCwd: string | undefined,
+    ) =>
       Effect.gen(function* () {
         const records = yield* recordsOf(ids)
         if (records.length === 0) return { line: "", attachments: [] as ReadonlyArray<TurnAttachment> }
@@ -791,7 +804,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
               file.relativePath === undefined,
           )
           .map((file) => ({ path: file.record.path, mime: file.record.mime, name: file.record.name }))
-        return { line: attachmentsLine(received), attachments }
+        return { line: attachmentsLine(received, workspaceOutsideCwd), attachments }
       })
 
     /** One delivery as the bot reads it: group lines carry `[@Name]:`, bot DMs `[Direct message from @Name]:`. */
@@ -1009,6 +1022,13 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         if (Option.isNone(found))
           return { _tag: "failed", code: "bot-missing", message: "This bot was deleted.", retryable: false }
         const bot = found.value
+        if (bot.terminalSession !== undefined && !fromOwnerInDirectChat(bot, active))
+          return {
+            _tag: "failed",
+            code: "terminal-session-owner-only",
+            message: "This bot continues your terminal session, so it only takes your own messages in its chat.",
+            retryable: false,
+          }
         const conversation = yield* Effect.result(deps.store.get(conversationId))
         if (conversation._tag === "Failure") {
           return {
@@ -1029,10 +1049,12 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         if (active.interruptRequested) return { _tag: "interrupted" }
 
         const rendered = yield* renderTurnText(bot, conversation.success, active.deliveries)
-        const files = yield* receivedFilesOf(open, conversationId, [
-          ...active.deliveries.flatMap((d) => d.attachmentIds),
-          ...rendered.attachmentIds,
-        ])
+        const files = yield* receivedFilesOf(
+          open,
+          conversationId,
+          [...active.deliveries.flatMap((d) => d.attachmentIds), ...rendered.attachmentIds],
+          bot.terminalSession === undefined ? undefined : open.placement.workspacePath,
+        )
         if (active.interruptRequested) return { _tag: "interrupted" }
         const note = state.carryNote
         const command = rendered.command
@@ -2008,6 +2030,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           }))
         }
       }).pipe(
+        Effect.ensuring(handBackTerminalSession),
         Effect.ensuring(
           locked(
             Effect.gen(function* () {

@@ -244,6 +244,7 @@ describe("Claude session (fake query)", () => {
         expect(options.systemPrompt).toMatchObject({ preset: "claude_code", append: "You are Scout, an OpenBot." })
         expect(options.allowedTools).toEqual(["mcp__openbot__*"])
         expect(env.fake().mcpCalls).toHaveLength(1)
+        expect((options.env as Record<string, string>).CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1")
       }),
     ))
 
@@ -253,6 +254,7 @@ describe("Claude session (fake query)", () => {
         const h = yield* setup()
         const fake = h.fake()
         const options = fake.options
+        expect((options.env as Record<string, string>).CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBeUndefined()
         expect(options).toMatchObject({
           cwd: h.input.placement.harnessCwd,
           settingSources: [],

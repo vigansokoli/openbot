@@ -191,6 +191,8 @@ export const continueTerminalSession = (sessionId: string) =>
     const terminalSessions = yield* TerminalSessions
     const profiles = yield* HarnessProfiles
     const bots = yield* BotService
+    const linked = (yield* bots.list).find((bot) => bot.terminalSession?.sessionId === sessionId)
+    if (linked !== undefined) return linked
     const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
     const { cwd, title } = transcript.session
     if (cwd === undefined) return yield* new InvalidInput({ message: "This session has no folder to continue in." })

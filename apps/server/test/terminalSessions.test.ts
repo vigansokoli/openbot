@@ -277,7 +277,9 @@ describe("TerminalSessions.read", () => {
 
 describe("continuing a terminal session in OpenBot", () => {
   const created: Array<{ readonly input: BotCreateInput; readonly options: unknown }> = []
+  let existing: ReadonlyArray<Bot> = []
   const botsLayer = Layer.succeed(BotService, {
+    list: Effect.sync(() => existing),
     create: (input: BotCreateInput, options: unknown) =>
       Effect.sync(() => {
         created.push({ input, options })
@@ -285,7 +287,7 @@ describe("continuing a terminal session in OpenBot", () => {
       }),
   } as unknown as BotService["Service"])
 
-  const held = (
+  const readerHolding = (
     cwd: string | undefined,
     title = "Fix the flaky upload test",
     holder = WORK,
@@ -315,7 +317,7 @@ describe("continuing a terminal session in OpenBot", () => {
 
   test("creates a quiet bot on the account that holds the session, linked to its id and folder", async () => {
     created.length = 0
-    const exit = await continueWith(held("/home/maya/src/app"), [profile("work", `${WORK}/`)])
+    const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", `${WORK}/`)])
     expect(Exit.isSuccess(exit)).toBe(true)
     expect(created).toEqual([
       {
@@ -331,7 +333,7 @@ describe("continuing a terminal session in OpenBot", () => {
 
   test("a session on an account OpenBot does not have asks for that account first", async () => {
     created.length = 0
-    const exit = await continueWith(held("/home/maya/src/app", "Fix it", CANONICAL), [
+    const exit = await continueWith(readerHolding("/home/maya/src/app", "Fix it", CANONICAL), [
       profile("default", `${HOME}/.config/openbot/claude`),
     ])
     const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
@@ -340,9 +342,27 @@ describe("continuing a terminal session in OpenBot", () => {
     expect(created).toEqual([])
   })
 
+  test("a session that already has a bot opens that bot", async () => {
+    created.length = 0
+    const mine = { id: "bot_linked", terminalSession: { sessionId: ID_A, cwd: "/home/maya/src/app" } } as unknown as Bot
+    existing = [{ id: "bot_other" } as unknown as Bot, mine]
+    const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", WORK)])
+    existing = []
+    expect(Exit.isSuccess(exit) ? exit.value : undefined).toBe(mine)
+    expect(created).toEqual([])
+  })
+
+  test("a session without a folder is refused", async () => {
+    created.length = 0
+    const exit = await continueWith(readerHolding(undefined), [profile("work", WORK)])
+    const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+    expect(error).toBeInstanceOf(InvalidInput)
+    expect(created).toEqual([])
+  })
+
   test("a long title is cut to a valid bot name", async () => {
     created.length = 0
-    await continueWith(held("/home/maya/src/app", `${"a".repeat(70)}`), [profile("work", WORK)])
+    await continueWith(readerHolding("/home/maya/src/app", "a".repeat(70)), [profile("work", WORK)])
     expect(created[0]?.input.name).toBe("a".repeat(64))
   })
 })

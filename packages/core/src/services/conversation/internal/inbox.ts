@@ -107,12 +107,12 @@ export const receiveFiles = (
   )
 
 /** The turn-text line listing received files (empty when there are none). */
-export const attachmentsLine = (files: ReadonlyArray<ReceivedFile>): string => {
+export const attachmentsLine = (files: ReadonlyArray<ReceivedFile>, workspaceOutsideCwd?: string): string => {
   if (files.length === 0) return ""
   const items = files.map(({ record, relativePath, error }) => {
     const meta = `${record.mime}, ${formatBytes(record.byteSize)}`
     return relativePath !== undefined
-      ? `${relativePath} (${meta})`
+      ? `${workspaceOutsideCwd === undefined ? relativePath : joinWorkspace(workspaceOutsideCwd, relativePath)} (${meta})`
       : `${record.name} (${meta}; not copied to your computer: ${error ?? "unknown error"})`
   })
   return `[Attachments: ${items.join(", ")}]`

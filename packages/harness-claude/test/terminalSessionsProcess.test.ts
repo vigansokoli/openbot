@@ -2,6 +2,10 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { makeDataDir } from "@openbot/core"
+import { Effect } from "effect"
+import { makeClaudeDriver } from "../src/Driver.ts"
+import { tempDir } from "./support.ts"
 import {
   claudeSessionOpenInTerminal,
   claudeTerminalSessionVersion,
@@ -134,6 +138,36 @@ describe("a session open in a terminal", () => {
     async () => {
       const reused = withMarker({ pid: process.pid, procStart: ownStart() - 1, sessionId: ID_A })
       expect(await claudeSessionOpenInTerminal(reused, ID_A)).toBe(false)
+    },
+  )
+
+  test.skipIf(!existsSync("/proc/self/stat"))("the Claude driver looks in its own account's folder", async () => {
+    const live = withMarker({ pid: process.pid, procStart: ownStart(), sessionId: ID_A, kind: "interactive" })
+    const other = withMarker({ pid: 2 ** 22 + 1, procStart: 1, sessionId: ID_B })
+    const openOn = (configDir: string) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const driver = yield* makeClaudeDriver(
+            { env: { PATH: "/bin" }, home: "/home/u", profile: { id: "hpf_t", label: "Terminal", configDir } },
+            { dataDir: makeDataDir(tempDir()) },
+          )
+          return yield* driver.sessionOpenInTerminal!(ID_A)
+        }),
+      )
+    expect(await openOn(live)).toBe(true)
+    expect(await openOn(other)).toBe(false)
+  })
+
+  test.skipIf(process.getuid?.() === 0)(
+    "a markers folder that cannot be read is an error, not a closed terminal",
+    async () => {
+      const locked = withMarker({ pid: process.pid, procStart: 1, sessionId: ID_A })
+      chmodSync(join(locked, "sessions"), 0o000)
+      try {
+        await expect(claudeSessionOpenInTerminal(locked, ID_A)).rejects.toThrow()
+      } finally {
+        chmodSync(join(locked, "sessions"), 0o755)
+      }
     },
   )
 

@@ -394,10 +394,16 @@ const updateBot = defineTool({
     pinned: p.optional(p.boolean("Pin (true) or unpin (false) the bot at the top of the owner's sidebar.")),
   }),
   annotations: { title: "Update a bot", destructiveHint: false, openWorldHint: false },
-  handler: (args, _ctx) =>
+  handler: (args, ctx) =>
     Effect.gen(function* () {
       const bots = yield* BotService
       const target = yield* bots.resolve(args.bot)
+      if (target.terminalSession !== undefined && target.id !== ctx.claims.botId)
+        return yield* Effect.fail(
+          new ToolRefusal({
+            message: `@${target.name} continues the owner's terminal session; only the owner can change it.`,
+          }),
+        )
       if (
         args.name === undefined &&
         args.label === undefined &&

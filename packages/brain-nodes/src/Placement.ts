@@ -28,7 +28,7 @@ import {
   workspacePathFor,
 } from "@openbot/core"
 import { Effect, Exit, Layer, Option, Result, Scope } from "effect"
-import { mkdir } from "node:fs/promises"
+import { mkdir, stat } from "node:fs/promises"
 import { RelayService } from "./Relay.ts"
 
 /** Environment id the Codex adapter passes to `environment/add` and `thread/start.environments`. */
@@ -72,6 +72,21 @@ export const makePlacementService = Effect.gen(function* () {
         new PlacementError({ botId, nodeId, reason: "setup-failed", message: `Cannot create ${path}`, cause }),
     })
 
+  const requireBrainDir = (path: string, botId: string, nodeId: string) =>
+    Effect.tryPromise({
+      try: async () => {
+        if (!(await stat(path)).isDirectory()) throw new Error(`${path} is not a folder`)
+      },
+      catch: (cause) =>
+        new PlacementError({
+          botId,
+          nodeId,
+          reason: "setup-failed",
+          message: `The session folder ${path} is gone. Move the project back or continue the session in a terminal.`,
+          cause,
+        }),
+    })
+
   /**
    * Remote workspaces (`<root>/workspaces/<botId>`) must exist before node tools, tunnels or a pty
    * use them as cwd. Best effort: the node's own policy may refuse or ask, and placement never blocks
@@ -112,8 +127,10 @@ export const makePlacementService = Effect.gen(function* () {
 
         const workspacePath = workspacePathFor({ node: host, botId: bot.id, dataDir })
         // the harness process always runs on the brain; its cwd must exist
-        const harnessCwd = bot.terminalSession?.cwd ?? dataDir.workspaceDir(bot.id)
-        yield* ensureBrainDir(harnessCwd, bot.id, host.id)
+        const terminalFolder = bot.terminalSession?.cwd
+        const harnessCwd = terminalFolder ?? dataDir.workspaceDir(bot.id)
+        if (terminalFolder === undefined) yield* ensureBrainDir(harnessCwd, bot.id, host.id)
+        else yield* requireBrainDir(terminalFolder, bot.id, host.id)
         if (host.id !== LOCAL_NODE_ID) yield* ensureNodeDir(host.id, bot.id, workspacePath)
 
         const others: Array<NodeSummary> = []
@@ -155,7 +172,7 @@ export const makePlacementService = Effect.gen(function* () {
           codexEnvironment,
           toolsets: plan.toolsets,
           ...(plan.sharedScreen ? { sharedScreen: true } : {}),
-          promptAppend: placementPrompt(plan, host, bot.terminalSession?.cwd ?? workspacePath, others),
+          promptAppend: placementPrompt(plan, host, terminalFolder ?? workspacePath, others),
           release,
         }
         return placement

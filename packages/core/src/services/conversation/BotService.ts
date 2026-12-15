@@ -264,7 +264,7 @@ export const BotServiceLive: Layer.Layer<
         hidden: false,
         notify: "all" as const,
         autonomy,
-        projectFolders: [],
+        projectFolders: options?.terminalSession === undefined ? [] : [options.terminalSession.cwd],
         skills: [],
         terminalSession: options?.terminalSession,
         createdAt: now,
@@ -285,15 +285,6 @@ export const BotServiceLive: Layer.Layer<
             hiddenFromSidebar: false,
             epoch: yield* ids.next("epc"),
           })
-          if (bot.terminalSession !== undefined)
-            yield* orDie(
-              bots.setSession({
-                botId: id,
-                driver: harness.kind,
-                nativeSessionId: bot.terminalSession.sessionId,
-                updatedAt: now,
-              }),
-            )
           yield* orDie(nonces.set(botNonceKey(input.clientNonce), id))
         }),
       )

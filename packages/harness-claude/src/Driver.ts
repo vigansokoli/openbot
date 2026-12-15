@@ -152,7 +152,17 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
         )
       }),
       sessionOpenInTerminal: (nativeSessionId) =>
-        Effect.promise(() => claudeSessionOpenInTerminal(defaultClaudeConfigDir(env, config.home), nativeSessionId)),
+        Effect.tryPromise({
+          try: () => claudeSessionOpenInTerminal(defaultClaudeConfigDir(env, config.home), nativeSessionId),
+          catch: (cause) =>
+            new HarnessError({
+              harness: HARNESS,
+              code: "other",
+              message: `Could not check whether a terminal has this session open: ${String(cause)}`,
+              retryable: true,
+              cause,
+            }),
+        }),
       quota: runQuota({
         query,
         env,

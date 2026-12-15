@@ -103,7 +103,10 @@ const isRunning = async (pid: number, procStart: unknown): Promise<boolean> => {
 
 export const claudeSessionOpenInTerminal = async (configDir: string, sessionId: string): Promise<boolean> => {
   const markers = join(configDir, "sessions")
-  const names = await readdir(markers).catch(() => [])
+  const names = await readdir(markers).catch((error: unknown) => {
+    if (isAbsent(error)) return []
+    throw error
+  })
   for (const name of names) {
     if (!name.endsWith(".json")) continue
     const marker: unknown = await readFile(join(markers, name), "utf8")

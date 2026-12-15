@@ -381,6 +381,23 @@ describe("bot tools", () => {
     expect(textOf(await callTool("notify_user", { text: "done" }, muted))).toContain("muted notifications")
   })
 
+  test("update_bot refuses to change a bot linked to the owner's terminal session, except that bot itself", async () => {
+    const updates: Array<BotId> = []
+    const linked = { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: "/home/maya/src/app" }
+    const layer = (targetId: BotId) =>
+      Layer.mock(BotService, {
+        resolve: () => Effect.succeed({ ...makeBot({ id: targetId, name: "Upload fix" }), terminalSession: linked }),
+        update: (id) => Effect.sync(() => (updates.push(id), makeBot({ id, name: "Upload fix" }))),
+      })
+    const fromOther = textOf(
+      await callTool("update_bot", { bot: "Upload fix", instructions: "New job." }, layer("bot_upload" as BotId)),
+    )
+    const fromItself = textOf(await callTool("update_bot", { bot: "Upload fix", instructions: "New job." }, layer(BOT)))
+    expect(fromOther).toStartWith("ERROR: @Upload fix continues the owner's terminal session")
+    expect(fromItself).not.toStartWith("ERROR")
+    expect(updates).toEqual([BOT])
+  })
+
   test("enable_skill asks the owner (skills surface) before giving a skill; disable_skill drops your own freely", async () => {
     const skill = { name: "triage" as SkillName, description: "Use when triaging bugs.", body: "b", updatedAt: 0 }
     const asked: Array<HarnessApprovalRequest> = []

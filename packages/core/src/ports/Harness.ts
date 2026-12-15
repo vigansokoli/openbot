@@ -193,7 +193,7 @@ export interface HarnessDriver {
   readonly quota?: Effect.Effect<HarnessQuotaReport> | undefined
   /** The session lives until the provided scope closes. */
   readonly openSession: (input: OpenSessionInput) => Effect.Effect<HarnessSession, HarnessError, Scope.Scope>
-  readonly sessionOpenInTerminal?: ((nativeSessionId: string) => Effect.Effect<boolean>) | undefined
+  readonly sessionOpenInTerminal?: ((nativeSessionId: string) => Effect.Effect<boolean, HarnessError>) | undefined
   /** Stops what the driver keeps for a deleted owner profile (its server); absent = nothing kept. */
   readonly forgetOwnerProfile?: ((profileId: OwnerProfileId) => Effect.Effect<void>) | undefined
   readonly signIn?: Effect.Effect<HarnessSignIn, HarnessError, Scope.Scope> | undefined

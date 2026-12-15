@@ -7,7 +7,7 @@ import { LOCAL_NODE_ID } from "@openbot/contracts"
 import { DataDir, type HarnessDriver, InternalAddress, PlacementService, type ResolvedPlacement } from "@openbot/core"
 import { localNodeSummary, makeBot, NodeDirectoryFake, remoteNodeSummary, SequentialIdGen } from "@openbot/core/testing"
 import { Effect, Exit, Layer, Scope } from "effect"
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import {
   BrainNodesConfig,
@@ -187,6 +187,7 @@ describe("placement matrix (D1.5)", () => {
 describe("placement details", () => {
   test("a bot linked to a terminal session runs in that session's folder; its workspace stays for files", async () => {
     const folder = join(dir.path, "projects", "app")
+    mkdirSync(folder, { recursive: true })
     const bot = botOn(LOCAL_NODE_ID, {
       terminalSession: { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: folder },
     })
@@ -195,6 +196,15 @@ describe("placement details", () => {
     expect(placement.workspacePath).toBe(join(dir.path, "bots", "bot_ada", "workspace"))
     expect(placement.promptAppend).toContain(`in ${folder}.`)
     expect(placement.promptAppend).not.toContain(placement.workspacePath)
+  })
+
+  test("a linked session folder that is gone fails the turn instead of being created empty", async () => {
+    const folder = join(dir.path, "projects", "moved-away")
+    const bot = botOn(LOCAL_NODE_ID, {
+      terminalSession: { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: folder },
+    })
+    await expect(resolveIn([hosts.local], bot, "claude")).rejects.toThrow(`The session folder ${folder} is gone`)
+    expect(existsSync(folder)).toBe(false)
   })
 
   test("codex-environment: relay URL on the internal listener, bearer grant, node cwd; release revokes it", () =>
