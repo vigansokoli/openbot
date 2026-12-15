@@ -69,6 +69,13 @@ describe("GroupRouter (pure)", () => {
   test("bot messages only reach the members they mention, never the sender", () => {
     expect(routeBotMessage({ group, members, text: "@Ada done, @Cy next", senderBotId: ada.id })).toEqual([cy.id])
     expect(routeBotMessage({ group, members, text: "@everyone done", senderBotId: ada.id })).toEqual([bob.id, cy.id])
+    const linkedAda = {
+      ...ada,
+      terminalSession: { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: "/home/maya/src/app" },
+    }
+    expect(
+      routeBotMessage({ group, members: [linkedAda, bob, cy], text: "@everyone done", senderBotId: ada.id }),
+    ).toEqual([])
     expect(routeBotMessage({ group, members, text: "done", senderBotId: ada.id })).toEqual([])
   })
 })

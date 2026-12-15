@@ -70,10 +70,12 @@ export const routeOwnerMessage = (input: OwnerMessageRouting): GroupRoute => {
  */
 export const routeBotMessage = (input: {
   readonly group: GroupConversation
-  readonly members: ReadonlyArray<Pick<Bot, "id" | "name">>
+  readonly members: ReadonlyArray<Pick<Bot, "id" | "name" | "terminalSession">>
   readonly text: string
   readonly senderBotId: BotId
 }): ReadonlyArray<BotId> => {
+  const sender = input.members.find((member) => member.id === input.senderBotId)
+  if (sender?.terminalSession !== undefined) return []
   const parsed = parseMentions(input.text, input.members)
   const ids = parsed.everyone ? new Set(input.group.memberBotIds) : new Set(parsed.botIds)
   ids.delete(input.senderBotId)
