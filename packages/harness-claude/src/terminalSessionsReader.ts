@@ -12,12 +12,16 @@ const list = async () => {
   })
 }
 
-const startedInATerminal = async (sessionId: string, cwd: string) =>
-  (await listSessions({ dir: cwd, includeProgrammatic: false })).some((info) => info.sessionId === sessionId)
+const startedInATerminal = async (sessionId: string, cwd: string | undefined) => {
+  const holds = (sessions: ReadonlyArray<{ readonly sessionId: string }>) =>
+    sessions.some((info) => info.sessionId === sessionId)
+  if (cwd !== undefined && holds(await listSessions({ dir: cwd, includeProgrammatic: false }))) return true
+  return holds(await listSessions({ includeProgrammatic: false }))
+}
 
 const read = async (sessionId: string) => {
   const session = toTerminalSession(await getSessionInfo(sessionId))
-  if (session?.cwd === undefined || !(await startedInATerminal(sessionId, session.cwd))) return null
+  if (session === undefined || !(await startedInATerminal(sessionId, session.cwd))) return null
   const items = toTerminalItems(await getSessionMessages(sessionId))
   const kept = items.slice(-limit)
   return { session, items: kept, earlierOmitted: items.length - kept.length }

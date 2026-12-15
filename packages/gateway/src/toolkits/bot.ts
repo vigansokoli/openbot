@@ -213,9 +213,7 @@ const listBots = defineTool({
   idempotent: false,
   handler: (_args, ctx) =>
     Effect.gen(function* () {
-      const bots = (yield* (yield* BotService).list).filter(
-        (bot) => bot.terminalSession === undefined || bot.id === ctx.claims.botId,
-      )
+      const bots = (yield* (yield* BotService).list).filter(visibleTo(ctx.claims.botId))
       return linesResult(
         bots.map((bot) =>
           [
@@ -463,11 +461,11 @@ const listSections = defineTool({
   params: p.params({}),
   annotations: { title: "List sidebar sections", readOnlyHint: true, openWorldHint: false },
   idempotent: false,
-  handler: () =>
+  handler: (_args, ctx) =>
     Effect.gen(function* () {
       const service = yield* BotService
       const sections = [...(yield* service.listSections)].sort((a, b) => a.order - b.order)
-      const bots = (yield* service.list).filter((b) => !b.hidden)
+      const bots = (yield* service.list).filter((b) => !b.hidden && visibleTo(ctx.claims.botId)(b))
       const names = (ids: ReadonlyArray<string>) => (ids.length === 0 ? "(empty)" : ids.join(", "))
       const lines = sections.map(
         (s) => `${s.name} (${s.id}): ${names(bots.filter((b) => b.sectionId === s.id).map((b) => `@${b.name}`))}`,
@@ -1004,7 +1002,7 @@ const listSkills = defineTool({
   handler: (_args, ctx) =>
     Effect.gen(function* () {
       const skills = yield* (yield* SkillService).list
-      const team = yield* (yield* BotService).list
+      const team = (yield* (yield* BotService).list).filter(visibleTo(ctx.tool.claims.botId))
       return linesResult(
         skills.map((skill) => {
           const holders = team
@@ -1017,6 +1015,8 @@ const listSkills = defineTool({
       )
     }),
 })
+
+const visibleTo = (callerBotId: BotId) => (bot: Bot) => bot.terminalSession === undefined || bot.id === callerBotId
 
 const onlyOwnerChangesLinked = (target: Bot, callerBotId: BotId) =>
   target.terminalSession !== undefined && target.id !== callerBotId
