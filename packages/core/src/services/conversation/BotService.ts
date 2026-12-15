@@ -30,7 +30,9 @@ import {
   minAutonomy,
   cleanProjectFolders,
   normalizeProfileId,
+  normalizeProjectFolder,
   NotFound,
+  projectFolderProblem,
 } from "@openbot/contracts"
 import { Clock, Effect, Layer, Option, Result } from "effect"
 import { DataDir } from "../../ports/DataDir.ts"
@@ -264,7 +266,10 @@ export const BotServiceLive: Layer.Layer<
         hidden: false,
         notify: "all" as const,
         autonomy,
-        projectFolders: options?.terminalSession === undefined ? [] : [options.terminalSession.cwd],
+        projectFolders:
+          options?.terminalSession === undefined || projectFolderProblem(options.terminalSession.cwd) !== undefined
+            ? []
+            : [normalizeProjectFolder(options.terminalSession.cwd)],
         skills: [],
         terminalSession: options?.terminalSession,
         createdAt: now,

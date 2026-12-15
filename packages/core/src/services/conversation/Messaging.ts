@@ -116,9 +116,14 @@ export const MessagingLive: Layer.Layer<
 
     /** A teammate of `sender`: a Bot of its own profile. */
     const resolveBot = (sender: Bot, ref: string) =>
-      Effect.flatMap(orDie(bots.listIn(sender.ownerProfileId)), (all) => {
-        const bot = findBotByRef(all, ref)
-        return bot === undefined ? Effect.fail(new NotFound({ entity: "bot", id: ref.trim() })) : Effect.succeed(bot)
+      Effect.gen(function* () {
+        const bot = findBotByRef(yield* orDie(bots.listIn(sender.ownerProfileId)), ref)
+        if (bot === undefined) return yield* new NotFound({ entity: "bot", id: ref.trim() })
+        if (bot.terminalSession !== undefined)
+          return yield* new InvalidInput({
+            message: `@${bot.name} continues the owner's terminal session and takes only the owner's messages.`,
+          })
+        return bot
       })
 
     const validText = (text: string, what: string) => {

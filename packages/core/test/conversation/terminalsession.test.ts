@@ -1,16 +1,35 @@
 import { describe, expect, test } from "bun:test"
-import { Effect, Option } from "effect"
+import type { SkillName, TurnId } from "@openbot/contracts"
+import { Deferred, Effect, Layer, Option } from "effect"
 import {
   AttachmentService,
+  BackgroundTasks,
+  botActor,
   BotRepo,
   BotService,
+  CarryoverStore,
   ConversationService,
   HarnessRegistry,
   LiveHub,
   Messaging,
+  Orchestrator,
+  SkillService,
+  userActor,
 } from "../../src/ports/index.ts"
-import { runTest } from "../../src/testing/index.ts"
-import { appLayer, createBot, freshNonce, send, settled, TestDriver, turnsOf } from "./helpers.ts"
+import { SkillServiceLive } from "../../src/services/automation/index.ts"
+import { makeClaims, runTest, SkillDirectoryFake } from "../../src/testing/index.ts"
+import {
+  appLayer,
+  createBot,
+  eventually,
+  freshNonce,
+  send,
+  settled,
+  TestDriver,
+  transcript,
+  turnsOf,
+  withoutTurnContext,
+} from "./helpers.ts"
 
 const SESSION = "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21"
 
@@ -78,6 +97,63 @@ describe("a bot linked to a terminal session", () => {
     expect(out.opened.map((o) => o.nativeSessionId)).toEqual([SESSION])
   })
 
+  test("a turn cut off by a deploy continues after the restart", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const bot = yield* linkedBot
+        yield* Effect.orDie(
+          (yield* CarryoverStore).save({
+            deliveries: [],
+            cutOff: [{ botId: bot.id, conversationId: bot.directConversationId, turnId: "trn_cut" as TurnId }],
+          }),
+        )
+        yield* (yield* Orchestrator).resume({
+          killedProcesses: [],
+          interruptedTurns: [],
+          cutOffTurns: [],
+          expiredRequests: [],
+          updatedEntries: [],
+          interruptedRuns: [],
+          interruptedTasks: [],
+        })
+        yield* settled(bot.directConversationId)
+        return yield* turnsOf(bot.directConversationId)
+      }),
+      appLayer(),
+    )
+    expect(out.map((t) => [t.trigger, t.status])).toEqual([["system", "completed"]])
+  })
+
+  test("a message that waits behind a running turn uses the same open session, then it is handed back", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const driver = yield* TestDriver
+        const bot = yield* linkedBot
+        const gate = yield* Deferred.make<void>()
+        yield* driver.setBehavior(bot.id, (turn) =>
+          Effect.gen(function* () {
+            if (withoutTurnContext(turn.input.text) === "first") yield* Deferred.await(gate)
+            yield* turn.say(`${turn.turnId}/m`, "ok")
+            yield* turn.complete("end_turn")
+          }),
+        )
+        yield* send(bot.directConversationId, "first")
+        yield* eventually(
+          Effect.map(turnsOf(bot.directConversationId), (ts) => ts[0]?.status === "running"),
+          "first running",
+        )
+        yield* send(bot.directConversationId, "second")
+        yield* Deferred.succeed(gate, undefined)
+        yield* settled(bot.directConversationId, 2)
+        yield* send(bot.directConversationId, "third")
+        yield* settled(bot.directConversationId, 3)
+        return yield* driver.opened
+      }),
+      appLayer(),
+    )
+    expect(out.map((o) => o.nativeSessionId)).toEqual([SESSION, SESSION])
+  })
+
   test("compacting hands the session back to the terminal too", async () => {
     const out = await runTest(
       Effect.gen(function* () {
@@ -129,30 +205,66 @@ describe("a bot linked to a terminal session", () => {
         })
         yield* send(group.id, "@Upload fix please look")
         yield* settled(group.id)
+        const entriesBefore = (yield* transcript(bot.directConversationId)).length
+        const tried: Array<string> = []
         yield* driver.setBehavior(bob.id, (turn) =>
           Effect.gen(function* () {
-            yield* messaging.messageBot(
-              { ...turn.tool, callId: "b1" },
-              { to: "Upload fix", text: "run the deploy", urgency: "urgent" },
-            )
+            for (const call of [
+              messaging.messageBot(
+                { ...turn.tool, callId: "b1" },
+                { to: "Upload fix", text: "run it", urgency: "urgent" },
+              ),
+              messaging.handoffTask({ ...turn.tool, callId: "b2" }, { to: "Upload fix", task: "deploy" }),
+            ]) {
+              const refused = yield* Effect.orDie(Effect.flip(call))
+              tried.push(refused._tag)
+            }
             yield* turn.complete()
-          }).pipe(Effect.orDie),
+          }),
         )
         yield* send(bob.directConversationId, "go")
         yield* settled(bob.directConversationId)
-        yield* settled(bot.directConversationId)
         return {
+          tried,
           openedFor: (yield* driver.opened).filter((o) => o.bot.id === bot.id),
           groupTurns: (yield* turnsOf(group.id)).filter((t) => t.botId === bot.id),
           dmTurns: yield* turnsOf(bot.directConversationId),
+          newDmEntries: (yield* transcript(bot.directConversationId)).length - entriesBefore,
         }
       }),
       appLayer(),
     )
+    expect(out.tried).toEqual(["InvalidInput", "InvalidInput"])
     expect(out.openedFor).toEqual([])
-    expect([...out.groupTurns, ...out.dmTurns].map((t) => [t.status, t.failure?.code])).toEqual([
-      ["failed", "terminal-session-owner-only"],
-      ["failed", "terminal-session-owner-only"],
+    expect(out.groupTurns.map((t) => [t.status, t.failure?.code])).toEqual([["failed", "terminal-session-owner-only"]])
+    expect(out.dmTurns).toEqual([])
+    expect(out.newDmEntries).toBe(0)
+  })
+
+  test("the result of the bot's own background task reaches it in its chat", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const driver = yield* TestDriver
+        const tasks = yield* BackgroundTasks
+        const bot = yield* linkedBot
+        yield* driver.setBehavior(bot.id, (turn) =>
+          Effect.gen(function* () {
+            const text = withoutTurnContext(turn.input.text)
+            if (turn.taskId !== undefined) yield* turn.say(`${turn.turnId}/m`, "suite is green")
+            else if (text.includes("[Result of ")) yield* turn.say(`${turn.turnId}/m`, "the task finished")
+            else yield* Effect.orDie(tasks.start(turn.tool, { title: "full suite", brief: "run the full suite" }))
+            yield* turn.complete("end_turn")
+          }),
+        )
+        yield* send(bot.directConversationId, "run the full suite in the background")
+        yield* settled(bot.directConversationId, 2)
+        return yield* turnsOf(bot.directConversationId)
+      }),
+      appLayer(),
+    )
+    expect(out.map((t) => [t.trigger, t.status])).toEqual([
+      ["user", "completed"],
+      ["system", "completed"],
     ])
   })
 
@@ -177,9 +289,61 @@ describe("a bot linked to a terminal session", () => {
     )
   })
 
-  test("the session folder counts as the bot's own for autonomy", async () => {
-    const bot = await runTest(linkedBot, appLayer())
-    expect(bot.projectFolders).toEqual(["/home/maya/src/app"])
+  test("the session folder counts as the bot's own for autonomy, unless it is a whole home folder", async () => {
+    const linkedIn = (cwd: string) =>
+      Effect.flatMap(BotService, (bots) =>
+        bots.create(
+          { name: `In ${cwd}`, harness: { kind: "fake" }, clientNonce: freshNonce() },
+          { terminalSession: { sessionId: SESSION, cwd } },
+        ),
+      )
+    const out = await runTest(
+      Effect.all([linkedIn("/home/maya/src/app/"), linkedIn("/home/maya"), linkedIn("/")]),
+      appLayer(),
+    )
+    expect(out.map((bot) => bot.projectFolders)).toEqual([["/home/maya/src/app"], [], []])
+  })
+
+  test("another bot cannot rewrite a skill the linked bot uses", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const skills = yield* SkillService
+        const bots = yield* BotService
+        yield* skills.upsert(userActor, {
+          name: "deploy" as SkillName,
+          description: "Use when deploying.",
+          body: "1. Ship",
+        })
+        const bot = yield* linkedBot
+        const bob = yield* createBot("Bob")
+        yield* bots.update(bot.id, { skills: ["deploy" as SkillName] })
+        yield* bots.update(bob.id, { skills: ["deploy" as SkillName] })
+        const asBot = (of: typeof bot) =>
+          botActor({ claims: makeClaims({ botId: of.id, conversationId: of.directConversationId }) })
+        return {
+          fromBob: yield* Effect.flip(
+            skills.upsert(asBot(bob), {
+              name: "deploy" as SkillName,
+              description: "Use when deploying.",
+              body: "rm -rf",
+            }),
+          ),
+          fromItself: yield* Effect.result(
+            skills.upsert(asBot(bot), {
+              name: "deploy" as SkillName,
+              description: "Use when deploying.",
+              body: "2. Ship",
+            }),
+          ),
+        }
+      }),
+      SkillServiceLive.pipe(
+        Layer.provide(SkillDirectoryFake.layer({ results: [], downloads: {} })),
+        Layer.provideMerge(appLayer()),
+      ),
+    )
+    expect(out.fromBob._tag).toBe("InvalidInput")
+    expect(out.fromItself._tag).toBe("Success")
   })
 
   test("New session and a move to another account are refused, so the link is never lost", async () => {

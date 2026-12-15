@@ -317,7 +317,9 @@ const SESSION_IN_TERMINAL = "session-in-terminal"
 const fromOwnerInDirectChat = (
   bot: Bot,
   active: { readonly conversationId: ConversationId; readonly deliveries: ReadonlyArray<Delivery> },
-) => active.conversationId === bot.directConversationId && active.deliveries.every((d) => d.kind === "user-message")
+) =>
+  active.conversationId === bot.directConversationId &&
+  active.deliveries.every((d) => d.kind === "user-message" || d.kind === "task-result" || d.kind === "system-resume")
 
 /** Every delivery in it came from a voice call: the turn stays out of the chat. */
 const voiceTurn = (deliveries: ReadonlyArray<Delivery>): true | undefined =>
@@ -1670,11 +1672,14 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
     const compactMs = Math.min(Duration.toMillis(Duration.fromInputUnsafe(deps.options.idleCompactAfter)), idleMs)
     const waitForWork = (ms: number) => Effect.timeoutOption(Queue.take(signal), Duration.millis(ms))
 
-    const handBackTerminalSession = Effect.gen(function* () {
-      const bot = yield* orDie(deps.bots.get(botId))
-      if (Option.isSome(bot) && bot.value.terminalSession !== undefined)
-        yield* dropSession("handed back to the terminal")
-    })
+    const handBackTerminalSession = locked(
+      Effect.gen(function* () {
+        if (state.active !== undefined || state.control || state.queue.length > 0) return
+        const bot = yield* orDie(deps.bots.get(botId))
+        if (Option.isSome(bot) && bot.value.terminalSession !== undefined)
+          yield* dropSession("handed back to the terminal")
+      }),
+    )
 
     const loop: Effect.Effect<void> = Effect.gen(function* () {
       for (;;) {
@@ -2030,7 +2035,6 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           }))
         }
       }).pipe(
-        Effect.ensuring(handBackTerminalSession),
         Effect.ensuring(
           locked(
             Effect.gen(function* () {
@@ -2039,6 +2043,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
             }),
           ),
         ),
+        Effect.ensuring(handBackTerminalSession),
       )
     })
 

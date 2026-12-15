@@ -64,7 +64,7 @@ export const SlackShortcutsLive: Layer.Layer<
         .toSorted((a, b) => b.lastActivityAt - a.lastActivityAt)
       for (const chat of recent) {
         const bot = yield* bots.get(chat.botIds[0]!).pipe(Effect.orDie)
-        if (Option.isSome(bot)) return bot.value
+        if (Option.isSome(bot) && bot.value.terminalSession === undefined) return bot.value
       }
       return undefined as Bot | undefined
     })

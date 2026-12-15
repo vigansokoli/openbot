@@ -121,6 +121,14 @@ export const makeSkillService = Effect.gen(function* () {
             message: `A skill named "${input.name}" already exists and is not one of yours. Save yours under another name, or ask for that one with enable_skill.`,
           })
         }
+        const linkedHolder = (yield* allBots).find(
+          (bot) => bot.terminalSession !== undefined && bot.id !== author?.id && bot.skills.includes(input.name),
+        )
+        if (Option.isSome(existing) && linkedHolder !== undefined) {
+          return yield* new InvalidInput({
+            message: `@${linkedHolder.name} continues the owner's terminal session and uses "${input.name}", so only the owner can change it.`,
+          })
+        }
       }
       // only the owner flips it; absent keeps the skill's own setting
       const given = actor.kind === "bot" ? undefined : input.disableModelInvocation
