@@ -403,6 +403,45 @@ describe("continuing a terminal session in OpenBot", () => {
     expect(created).toEqual([])
   })
 
+  test("two Continue clicks at once on one session create one bot", async () => {
+    created.length = 0
+    const slowReader: TerminalSessionReader = {
+      ...readerHolding("/home/maya/src/app"),
+      read: async (dir, id) => {
+        await new Promise((done) => setTimeout(done, 20))
+        return readerHolding("/home/maya/src/app").read(dir, id)
+      },
+    }
+    const linkingBots = Layer.succeed(BotService, {
+      list: Effect.sync(() => existing),
+      create: (input: BotCreateInput, options: { readonly terminalSession: unknown }) =>
+        Effect.sync(() => {
+          created.push({ input, options })
+          const bot = { id: `bot_${created.length}`, ownerProfileId: "owner", ...options } as unknown as Bot
+          existing = [...existing, bot]
+          return bot
+        }),
+    } as unknown as BotService["Service"])
+    const profiles = [profile("work", WORK)]
+    const exit = await Effect.runPromiseExit(
+      Effect.all([continueTerminalSession(ID_A), continueTerminalSession(ID_A)], { concurrency: "unbounded" }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            TerminalSessionsLayer({ reader: slowReader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
+            profilesLayer(profiles),
+            linkingBots,
+            everyProfileBots,
+          ),
+        ),
+        Effect.provideService(CurrentProfile, { id: "owner" as OwnerProfileId }),
+        Effect.provideService(DataDir, { root: "/home/maya/.local/share/openbot" } as DataDir["Service"]),
+      ),
+    )
+    existing = []
+    expect(created).toHaveLength(1)
+    expect(Exit.isSuccess(exit) ? exit.value.map((bot) => String(bot.id)) : []).toEqual(["bot_1", "bot_1"])
+  })
+
   test("a session that a bot in another OpenBot profile continues is refused, so two bots never share it", async () => {
     created.length = 0
     existing = [

@@ -189,6 +189,24 @@ describe("terminal sessions read through the SDK in a child process", () => {
     expect(await claudeTerminalSessionModel(onlyEarly, ID_B)).toEqual({})
   })
 
+  test("a reply that starts exactly where the last 1 MB starts is still found", async () => {
+    const root = configDirWith(ID_A, "Fixture question")
+    const reply = (model: string) =>
+      JSON.stringify({ type: "assistant", sessionId: ID_A, message: { role: "assistant", model, content: [] } })
+    const last = reply("claude-opus-5-5")
+    const fill = (length: number) => {
+      const shell = JSON.stringify({ type: "user", sessionId: ID_A, message: { role: "user", content: "" } })
+      return shell.replace('"content":""', `"content":"${"z".repeat(length - shell.length)}"`)
+    }
+    const after = fill(1_048_576 - last.length - 2)
+    writeFileSync(
+      join(root, "projects", "-tmp-app", `${ID_A}.jsonl`),
+      [reply("claude-haiku-5-5"), last, after, ""].join("\n"),
+    )
+    expect(`${last}\n${after}\n`.length).toBe(1_048_576)
+    expect(await claudeTerminalSessionModel(root, ID_A)).toEqual({ model: "claude-opus-5-5" })
+  })
+
   test("an empty file with the same id elsewhere does not make the session ambiguous", async () => {
     const root = configDirWith(ID_A, "Fixture question")
     mkdirSync(join(root, "projects", "-tmp-stray"))

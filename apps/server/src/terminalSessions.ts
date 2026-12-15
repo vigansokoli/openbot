@@ -15,7 +15,7 @@ import {
   readClaudeTerminalSession,
   type TerminalSessionModel,
 } from "@openbot/harness-claude"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Semaphore } from "effect"
 import { resolve } from "node:path"
 import { HarnessProfiles } from "./profiles.ts"
 
@@ -61,6 +61,7 @@ export interface TerminalSessionsShape {
   readonly read: (sessionId: string) => Effect.Effect<TerminalTranscript, NotFound>
   readonly locate: (sessionId: string) => Effect.Effect<HeldTranscript, NotFound>
   readonly modelOf: (configDir: string, sessionId: string) => Effect.Effect<TerminalSessionModel>
+  readonly oneContinueAtATime: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 }
 
 export class TerminalSessions extends Context.Service<TerminalSessions, TerminalSessionsShape>()(
@@ -195,13 +196,19 @@ export const TerminalSessionsLayer = (options?: {
           ),
         )
 
-      return { list, read, locate, modelOf }
+      const continueLock = yield* Semaphore.make(1)
+
+      return { list, read, locate, modelOf, oneContinueAtATime: continueLock.withPermit }
     }),
   )
 
 export const continueTerminalSession = (sessionId: string) =>
+  Effect.flatMap(TerminalSessions, (terminalSessions) =>
+    terminalSessions.oneContinueAtATime(linkTerminalSession(terminalSessions, sessionId)),
+  )
+
+const linkTerminalSession = (terminalSessions: TerminalSessionsShape, sessionId: string) =>
   Effect.gen(function* () {
-    const terminalSessions = yield* TerminalSessions
     const profiles = yield* HarnessProfiles
     const bots = yield* BotService
     const linked = (yield* Effect.orDie((yield* BotRepo).list)).find(

@@ -137,8 +137,8 @@ export const claudeTerminalSessionModel = async (
 ): Promise<TerminalSessionModel> => {
   const file = await sessionFiles(configDir, sessionId)
   if (file === undefined) return {}
-  const from = Math.max(0, file.size - LAST_REPLY_BYTES)
-  const lines = (await readRange(file.path, from, LAST_REPLY_BYTES)).split("\n").slice(from > 0 ? 1 : 0)
+  const from = Math.max(0, file.size - LAST_REPLY_BYTES - 1)
+  const lines = (await readRange(file.path, from, LAST_REPLY_BYTES + 1)).split("\n").slice(from > 0 ? 1 : 0)
   for (let i = lines.length - 1; i >= 0; i--) {
     const reply = decodeLastReply(lines[i]!)
     if (reply._tag === "None" || reply.value.message.model === "<synthetic>") continue
