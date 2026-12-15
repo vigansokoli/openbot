@@ -3,7 +3,7 @@ import { Cause, Effect, Exit, Option } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Herdr, HerdrLayer, herdrSocketPath } from "../src/herdr.ts"
+import { askHerdr, Herdr, HerdrLayer, herdrSocketPath } from "../src/herdr.ts"
 
 const SESSION_A = "11111111-1111-4111-8111-111111111111"
 const SESSION_B = "22222222-2222-4222-8222-222222222222"
@@ -79,8 +79,50 @@ const listing = (request: Request): Answer | undefined => {
   return { result: { type: "ok" } }
 }
 
+const rawHerdr = (parts: ReadonlyArray<Uint8Array>) => {
+  const folder = mkdtempSync(join(tmpdir(), "herdr-test-"))
+  folders.push(folder)
+  const socketPath = join(folder, "herdr.sock")
+  const server = Bun.listen({
+    unix: socketPath,
+    socket: {
+      data: async (socket) => {
+        for (const part of parts) {
+          for (let sent = 0; sent < part.length;) {
+            const written = socket.write(part.subarray(sent))
+            sent += Math.max(written, 0)
+            await Bun.sleep(written > 0 ? 0 : 1)
+          }
+          await Bun.sleep(20)
+        }
+      },
+    },
+  })
+  servers.push(server)
+  return socketPath
+}
+
+const opening = (listingsBeforeClaude: number | undefined) => {
+  let typed = false
+  let listings = 0
+  return (request: Request): Answer | undefined => {
+    if (request.method === "pane.send_input") typed = true
+    if (
+      request.method === "pane.list" &&
+      typed &&
+      listingsBeforeClaude !== undefined &&
+      listings++ >= listingsBeforeClaude
+    )
+      return { result: { type: "pane_list", panes: [...PANES, claudePane("w1:p9", "w1:t9", SESSION_A)] } }
+    return listing(request)
+  }
+}
+
 const withHerdr = <A, E>(socketPath: string, use: Effect.Effect<A, E, Herdr>) =>
-  Effect.runPromiseExit(use.pipe(Effect.provide(HerdrLayer({ socketPath }))))
+  Effect.runPromiseExit(use.pipe(Effect.provide(HerdrLayer({ socketPath, startWaitMs: 300 }))))
+
+const errorOf = (exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
 
 describe("herdr tabs", () => {
   test("lists each Claude pane by its session, with its tab label and status", async () => {
@@ -118,6 +160,19 @@ describe("herdr tabs", () => {
     expect(Exit.isSuccess(exit) && exit.value).toEqual({ running: false, tabs: [] })
   })
 
+  test("an answer split inside a character reads whole", async () => {
+    const answer = JSON.stringify({ id: "pane.list", result: { panes: [], title: "✳ Upload" } })
+    const cut = Buffer.from(answer).indexOf(Buffer.from("✳")) + 1
+    const bytes = Buffer.from(`${answer}\n`)
+    const socketPath = rawHerdr([bytes.subarray(0, cut), bytes.subarray(cut)])
+    expect(await askHerdr(socketPath, "pane.list", {})).toEqual({ panes: [], title: "✳ Upload" })
+  })
+
+  test("an answer that never ends stops at the size limit", async () => {
+    const socketPath = rawHerdr([Buffer.alloc(3 * 1024 * 1024, "x"), Buffer.alloc(3 * 1024 * 1024, "x")])
+    await expect(askHerdr(socketPath, "pane.list", {})).rejects.toThrow("too long")
+  })
+
   test("the socket path follows HERDR_SOCKET_PATH, else the default session", () => {
     expect(herdrSocketPath({ HERDR_SOCKET_PATH: "/run/h.sock" }, "/home/maya")).toBe("/run/h.sock")
     expect(herdrSocketPath({}, "/home/maya")).toBe("/home/maya/.config/herdr/herdr.sock")
@@ -146,22 +201,24 @@ describe("closing a session in herdr", () => {
       herdr.socketPath,
       Effect.flatMap(Herdr, (h) => h.closeSession(SESSION_B)),
     )
-    const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
-    expect(error).toMatchObject({ _tag: "Unavailable", message: "herdr refused pane.close: gone" })
+    expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable", message: "herdr refused pane.close: gone" })
   })
 })
 
 describe("opening a session in herdr", () => {
-  test("creates a focused tab in the folder, then types the resume command into its pane", async () => {
-    const herdr = fakeHerdr(listing)
-    const exit = await withHerdr(
-      herdr.socketPath,
+  const open = (socketPath: string) =>
+    withHerdr(
+      socketPath,
       Effect.flatMap(Herdr, (h) =>
         h.openSession({ sessionId: SESSION_A, cwd: "/home/maya/src/app", label: "Fix it", env: { A: "b" } }),
       ),
     )
+
+  test("creates a focused tab in the folder, types the resume command, and waits for Claude to hold the session", async () => {
+    const herdr = fakeHerdr(opening(0))
+    const exit = await open(herdr.socketPath)
     expect(Exit.isSuccess(exit)).toBe(true)
-    expect(herdr.requests).toEqual([
+    expect(herdr.requests.slice(0, 2)).toEqual([
       {
         method: "tab.create",
         params: { cwd: "/home/maya/src/app", label: "Fix it", env: { A: "b" }, focus: true },
@@ -171,16 +228,37 @@ describe("opening a session in herdr", () => {
         params: { pane_id: "w1:p9", text: `claude --resume ${SESSION_A}`, keys: ["Enter"] },
       },
     ])
+    expect(herdr.requests.some((r) => r.method === "pane.close")).toBe(false)
+  })
+
+  test("Claude that takes the session a moment later is waited for", async () => {
+    const herdr = fakeHerdr(opening(1))
+    const exit = await open(herdr.socketPath)
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(herdr.requests.some((r) => r.method === "pane.close")).toBe(false)
+  })
+
+  test("a tab where Claude never takes the session is closed again", async () => {
+    const herdr = fakeHerdr(opening(undefined))
+    const exit = await open(herdr.socketPath)
+    expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable" })
+    expect(herdr.requests.filter((r) => r.method === "pane.close").map((r) => r.params)).toEqual([{ pane_id: "w1:p9" }])
+  })
+
+  test("a tab that cannot take the command is closed again", async () => {
+    const herdr = fakeHerdr((request) =>
+      request.method === "pane.send_input" ? { error: { code: "pane_not_found", message: "no" } } : listing(request),
+    )
+    const exit = await open(herdr.socketPath)
+    expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable" })
+    expect(herdr.requests.filter((r) => r.method === "pane.close").map((r) => r.params)).toEqual([{ pane_id: "w1:p9" }])
   })
 
   test("a tab herdr does not create gets no input", async () => {
     const herdr = fakeHerdr((request) =>
       request.method === "tab.create" ? { error: { code: "tab_create_failed", message: "no" } } : listing(request),
     )
-    const exit = await withHerdr(
-      herdr.socketPath,
-      Effect.flatMap(Herdr, (h) => h.openSession({ sessionId: SESSION_A, cwd: "/x", label: "x", env: {} })),
-    )
+    const exit = await open(herdr.socketPath)
     expect(Exit.isFailure(exit)).toBe(true)
     expect(herdr.requests.map((r) => r.method)).toEqual(["tab.create"])
   })

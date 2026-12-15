@@ -1,9 +1,13 @@
 import { type HerdrTab, type HerdrTabs, Unavailable } from "@openbot/contracts"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Duration, Effect, Layer, Schedule, Schema } from "effect"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
 const ANSWER_TIMEOUT_MS = 3_000
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024
+const NEWLINE = 10
+const START_POLL = "250 millis"
+const START_WAIT_MS = 15_000
 const NOT_RUNNING: HerdrTabs = { running: false, tabs: [] }
 
 export const herdrSocketPath = (env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string =>
@@ -23,32 +27,40 @@ const resultOf = (method: string, line: string): unknown => {
 
 export const askHerdr = (socketPath: string, method: string, params: object): Promise<unknown> =>
   new Promise((resolve, reject) => {
-    let received = ""
+    const received: Array<Buffer> = []
+    let receivedBytes = 0
+    let settled = false
     let hangUp = () => {}
-    const fail = (error: unknown) => {
+    const settle = (outcome: () => unknown) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       hangUp()
-      reject(error)
+      try {
+        resolve(outcome())
+      } catch (error) {
+        reject(error)
+      }
     }
+    const fail = (error: unknown) =>
+      settle(() => {
+        throw error
+      })
     const timer = setTimeout(() => fail(new Error(`herdr did not answer ${method}`)), ANSWER_TIMEOUT_MS)
     Bun.connect({
       unix: socketPath,
       socket: {
         open: (socket) => {
+          if (settled) return void socket.end()
           hangUp = () => socket.end()
           socket.write(`${JSON.stringify({ id: method, method, params })}\n`)
         },
-        data: (socket, chunk) => {
-          received += chunk.toString()
-          const end = received.indexOf("\n")
-          if (end === -1) return
-          clearTimeout(timer)
-          try {
-            resolve(resultOf(method, received.slice(0, end)))
-          } catch (error) {
-            reject(error)
-          }
-          socket.end()
+        data: (_socket, chunk) => {
+          const end = chunk.indexOf(NEWLINE)
+          received.push(end === -1 ? chunk : chunk.subarray(0, end))
+          receivedBytes += chunk.length
+          if (end !== -1) settle(() => resultOf(method, Buffer.concat(received).toString("utf8")))
+          else if (receivedBytes > MAX_ANSWER_BYTES) fail(new Error(`herdr's answer to ${method} is too long`))
         },
         close: () => fail(new Error(`herdr closed the connection during ${method}`)),
         error: (_socket, error) => fail(error),
@@ -94,9 +106,13 @@ export interface HerdrShape {
 
 export class Herdr extends Context.Service<Herdr, HerdrShape>()("openbot/server/Herdr") {}
 
-export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.Layer<Herdr> =>
+export const HerdrLayer = (options?: {
+  readonly socketPath?: string
+  readonly startWaitMs?: number
+}): Layer.Layer<Herdr> =>
   Layer.sync(Herdr, () => {
     const socketPath = options?.socketPath ?? herdrSocketPath()
+    const startPolls = Math.ceil((options?.startWaitMs ?? START_WAIT_MS) / Duration.toMillis(START_POLL))
     const ask = <A>(method: string, params: object, decode: (result: unknown) => A) =>
       Effect.tryPromise({
         try: async () => decode(await askHerdr(socketPath, method, params)),
@@ -131,6 +147,15 @@ export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.La
         for (const pane of holding) yield* ask("pane.close", { pane_id: pane.paneId }, anything)
       })
 
+    const sessionStarted = (paneId: string, sessionId: string) =>
+      claudePanes.pipe(
+        Effect.filterOrFail(
+          (panes) => panes.some((pane) => pane.paneId === paneId && pane.tab.sessionId === sessionId),
+          () => new Unavailable({ message: "Claude did not start in the new herdr tab, so OpenBot closed it." }),
+        ),
+        Effect.retry({ schedule: Schedule.spaced(START_POLL), times: startPolls }),
+      )
+
     const openSession = (input: HerdrOpenInput) =>
       Effect.gen(function* () {
         const created = yield* ask(
@@ -138,10 +163,14 @@ export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.La
           { cwd: input.cwd, label: input.label, env: input.env, focus: true },
           Schema.decodeUnknownSync(TabCreated),
         )
+        const paneId = created.root_pane.pane_id
         yield* ask(
           "pane.send_input",
-          { pane_id: created.root_pane.pane_id, text: `claude --resume ${input.sessionId}`, keys: ["Enter"] },
+          { pane_id: paneId, text: `claude --resume ${input.sessionId}`, keys: ["Enter"] },
           anything,
+        ).pipe(
+          Effect.andThen(sessionStarted(paneId, input.sessionId)),
+          Effect.onError(() => Effect.ignore(ask("pane.close", { pane_id: paneId }, anything))),
         )
       })
 

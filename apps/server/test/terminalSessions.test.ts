@@ -6,6 +6,7 @@ import {
   InvalidInput,
   type OwnerProfileId,
   NotFound,
+  Conflict,
   type HerdrTabs,
   type TerminalSession,
   type TerminalTranscript,
@@ -302,13 +303,16 @@ const herdrLayer = Layer.succeed(Herdr, {
 describe("continuing a terminal session in OpenBot", () => {
   const created: Array<{ readonly input: BotCreateInput; readonly options: unknown }> = []
   let existing: ReadonlyArray<Bot> = []
+  let nameTaken = false
   const botsLayer = Layer.succeed(BotService, {
     list: Effect.sync(() => existing),
     create: (input: BotCreateInput, options: unknown) =>
-      Effect.sync(() => {
-        created.push({ input, options })
-        return { id: "bot_1" } as unknown as Bot
-      }),
+      nameTaken
+        ? Effect.fail(new Conflict({ reason: `A bot named ${input.name} already exists.` }))
+        : Effect.sync(() => {
+            created.push({ input, options })
+            return { id: "bot_1" } as unknown as Bot
+          }),
   } as unknown as BotService["Service"])
   const everyProfileBots = Layer.succeed(BotRepo, {
     list: Effect.sync(() => existing),
@@ -520,6 +524,17 @@ describe("continuing a terminal session in OpenBot", () => {
     expect(created).toEqual([])
   })
 
+  test("a bot that cannot be created leaves the herdr tab open", async () => {
+    herdrCalls.length = 0
+    nameTaken = true
+    const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", WORK)], {
+      closeHerdrTab: true,
+    })
+    nameTaken = false
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(herdrCalls).toEqual([])
+  })
+
   test("a session that already has a bot closes its herdr tab when asked, and opens that bot", async () => {
     herdrCalls.length = 0
     const mine = { id: "bot_linked", ownerProfileId: "owner", terminalSession: { sessionId: ID_A } } as unknown as Bot
@@ -541,10 +556,14 @@ describe("sending a terminal session back to herdr", () => {
   } as unknown as Orchestrator["Service"])
   const repo = Layer.succeed(BotRepo, { list: Effect.sync(() => linked) } as unknown as BotRepo["Service"])
 
-  const holder = (holderDir: string, withFolder = true): TerminalSessionReader => ({
+  const holder = (
+    holderDir: string,
+    withFolder = true,
+    title = "Fix the flaky upload test",
+  ): TerminalSessionReader => ({
     list: async () => [],
     read: async (_dir, id) => ({
-      session: { ...session(id, 1, "Fix the flaky upload test"), ...(withFolder ? { cwd: "/home/maya/src/app" } : {}) },
+      session: { ...session(id, 1, title), ...(withFolder ? { cwd: "/home/maya/src/app" } : {}) },
       items: [],
       earlierOmitted: 0,
     }),
@@ -579,6 +598,13 @@ describe("sending a terminal session back to herdr", () => {
     expect(herdrCalls).toEqual([
       { sessionId: ID_A, cwd: "/home/maya/src/app", label: "Fix the flaky upload test", env: {} },
     ])
+  })
+
+  test("the tab label is the title on one line, without control characters, cut to 60 characters", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    const exit = await openWith(holder(CANONICAL, true, `  Fix\u001b[31m the\nupload ${"x".repeat(80)}`))
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect((herdrCalls[0] as HerdrOpenInput).label).toBe(`Fix [31m the upload ${"x".repeat(80)}`.slice(0, 60))
   })
 
   test("a session of another Claude account resumes with that account's config folder", async () => {

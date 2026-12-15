@@ -29,6 +29,12 @@ import { resolve } from "node:path"
 import { Herdr } from "./herdr.ts"
 import { HarnessProfiles } from "./profiles.ts"
 
+const HERDR_LABEL_LENGTH = 60
+const CONTROL_CHARACTERS = /\p{Cc}+/gu
+
+const tabLabelOf = (title: string): string =>
+  title.replace(CONTROL_CHARACTERS, " ").trim().slice(0, HERDR_LABEL_LENGTH).trim()
+
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CACHED_TRANSCRIPTS = 20
 
@@ -260,8 +266,7 @@ const linkTerminalSession = <R>(
         message: `This session belongs to the Claude account in ${configDir}. Add that account in Settings › Accounts first.`,
       })
     const lastReply = yield* terminalSessions.modelOf(configDir, sessionId)
-    yield* freeTheSession
-    return yield* bots.create(
+    const bot = yield* bots.create(
       {
         name: title.slice(0, MAX_BOT_NAME_LENGTH).trim(),
         harness: { kind: "claude", profileId: account.id, ...lastReply },
@@ -269,6 +274,8 @@ const linkTerminalSession = <R>(
       },
       { introduce: false, terminalSession: { sessionId, cwd } },
     )
+    yield* freeTheSession
+    return bot
   })
 
 export const openTerminalSessionInHerdr = (sessionId: string) =>
@@ -288,7 +295,12 @@ export const openTerminalSessionInHerdr = (sessionId: string) =>
           return yield* new Conflict({
             reason: `${linked.name} is working in this session. Try again when it is done.`,
           })
-        yield* herdr.openSession({ sessionId, cwd, label: title, env: terminalSessions.claudeEnv(configDir) })
+        yield* herdr.openSession({
+          sessionId,
+          cwd,
+          label: tabLabelOf(title),
+          env: terminalSessions.claudeEnv(configDir),
+        })
       }),
     ),
   )
