@@ -35,6 +35,9 @@ import {
 
 const DEFAULT = "__default__"
 
+export const effortChoices = (listed: ReadonlyArray<string>, saved: string | undefined): ReadonlyArray<string> =>
+  saved && !listed.includes(saved) ? [...listed, saved] : listed
+
 export function BrainSection({ bot }: { readonly bot: Bot }): ReactNode {
   const statuses = useQuery(harnessStatusAtom)
   const models = useQuery(harnessModelsAtom(bot.harness.kind, bot.harness.profileId))
@@ -120,7 +123,7 @@ export function BrainSection({ bot }: { readonly bot: Bot }): ReactNode {
       ? [{ value: bot.harness.model, label: bot.harness.model }]
       : []),
   ]
-  const efforts = selectedModel?.efforts ?? []
+  const efforts = effortChoices(selectedModel?.efforts ?? [], bot.harness.effort)
 
   const setHarness = (patch: Partial<BotHarness>) => {
     const next: { -readonly [K in keyof BotHarness]: BotHarness[K] } = { ...bot.harness, ...patch }

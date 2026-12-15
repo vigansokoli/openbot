@@ -132,6 +132,27 @@ describe("terminal sessions read through the SDK in a child process", () => {
     expect(await claudeTerminalSessionModel(first, ID_A)).toEqual({})
   })
 
+  test("a session that an SDK or a daemon started is not a terminal session", async () => {
+    const started = (fields: Record<string, unknown>) => {
+      const root = configDirWith(ID_A, "Fixture question")
+      const file = join(root, "projects", "-tmp-app", `${ID_A}.jsonl`)
+      const head = JSON.stringify({ type: "user", sessionId: ID_A, parentUuid: null, ...fields })
+      writeFileSync(file, `${head}\n${readFileSync(file, "utf8")}`)
+      return claudeTerminalSessionVersion(root, ID_A)
+    }
+    expect(await started({ entrypoint: "cli" })).toBeDefined()
+    expect(await started({ entrypoint: "sdk-ts" })).toBeUndefined()
+    expect(await started({ entrypoint: "sdk-cli" })).toBeUndefined()
+    expect(await started({ sessionKind: "daemon-worker" })).toBeUndefined()
+  })
+
+  test("an empty file with the same id elsewhere does not make the session ambiguous", async () => {
+    const root = configDirWith(ID_A, "Fixture question")
+    mkdirSync(join(root, "projects", "-tmp-stray"))
+    writeFileSync(join(root, "projects", "-tmp-stray", `${ID_A}.jsonl`), "")
+    expect(await claudeTerminalSessionVersion(root, ID_A)).toBeDefined()
+  })
+
   test("a session id held by two project folders of one account is not found", async () => {
     const root = configDirWith(ID_A, "Fixture question")
     const copy = join(root, "projects", "-tmp-elsewhere")

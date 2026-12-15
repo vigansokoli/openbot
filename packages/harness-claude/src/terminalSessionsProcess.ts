@@ -6,8 +6,8 @@ import {
   TerminalTranscript,
   type TerminalTranscript as TerminalTranscriptType,
 } from "@openbot/contracts"
-import { Schema } from "effect"
-import { readdir, readFile, stat } from "node:fs/promises"
+import { Option, Schema } from "effect"
+import { open, readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { profileEnv } from "./profile.ts"
@@ -78,14 +78,43 @@ const sessionFiles = async (configDir: string, sessionId: string) => {
       if (!isAbsent(error)) firstFailure ??= error
       return undefined
     })
-    if (file?.isFile()) files.push({ path, version: `${file.mtimeMs}:${file.size}` })
+    if (file?.isFile() && file.size > 0) files.push({ path, version: `${file.mtimeMs}:${file.size}` })
   }
   if (files.length === 0 && firstFailure !== undefined) throw firstFailure
   return files.length === 1 ? files[0] : undefined
 }
 
-export const claudeTerminalSessionVersion = async (configDir: string, sessionId: string): Promise<string | undefined> =>
-  (await sessionFiles(configDir, sessionId))?.version
+const PROGRAMMATIC_ENTRYPOINTS = new Set(["sdk-cli", "sdk-ts", "sdk-py"])
+const DAEMON_SESSION_KINDS = new Set(["daemon", "daemon-worker"])
+const HEAD_BYTES = 65_536
+
+const SessionHeadEntry = Schema.Struct({
+  entrypoint: Schema.optionalKey(Schema.String),
+  sessionKind: Schema.optionalKey(Schema.String),
+  parentUuid: Schema.optionalKey(Schema.Unknown),
+})
+const decodeHeadEntry = Schema.decodeUnknownOption(Schema.fromJsonString(SessionHeadEntry))
+
+const startedInATerminal = async (path: string): Promise<boolean> => {
+  const handle = await open(path, "r")
+  const head = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0).finally(() => handle.close())
+  const entries = head.buffer
+    .subarray(0, head.bytesRead)
+    .toString("utf8")
+    .split("\n")
+    .flatMap((line) => Option.toArray(decodeHeadEntry(line)))
+  const entrypoint = entries.find((entry) => entry.entrypoint !== undefined)?.entrypoint
+  const kind = entries.find((entry) => entry.parentUuid !== undefined)?.sessionKind
+  return !PROGRAMMATIC_ENTRYPOINTS.has(entrypoint ?? "") && !DAEMON_SESSION_KINDS.has(kind ?? "")
+}
+
+export const claudeTerminalSessionVersion = async (
+  configDir: string,
+  sessionId: string,
+): Promise<string | undefined> => {
+  const file = await sessionFiles(configDir, sessionId)
+  return file !== undefined && (await startedInATerminal(file.path)) ? file.version : undefined
+}
 
 export interface TerminalSessionModel {
   readonly model?: string
