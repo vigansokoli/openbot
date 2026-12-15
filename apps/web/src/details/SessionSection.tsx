@@ -111,16 +111,18 @@ export function SessionSection({ bot }: { readonly bot: Bot }): ReactNode {
             >
               {compact.pending ? "Compacting…" : "Compact"}
             </PillButton>
-            <PillButton
-              size="md"
-              variant="ghost"
-              leadingIcon={RotateCcw}
-              className="ms-auto"
-              onClick={() => setConfirmNew(true)}
-              data-testid="new-session"
-            >
-              New session
-            </PillButton>
+            {bot.terminalSession === undefined && (
+              <PillButton
+                size="md"
+                variant="ghost"
+                leadingIcon={RotateCcw}
+                className="ms-auto"
+                onClick={() => setConfirmNew(true)}
+                data-testid="new-session"
+              >
+                New session
+              </PillButton>
+            )}
           </div>
         </div>
         <SheetLine

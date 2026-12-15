@@ -1,8 +1,19 @@
 import { describe, expect, test } from "bun:test"
-import { type HarnessProfile, NotFound, type TerminalSession, type TerminalTranscript } from "@openbot/contracts"
+import {
+  type Bot,
+  type BotCreateInput,
+  type HarnessProfile,
+  InvalidInput,
+  type OwnerProfileId,
+  NotFound,
+  type TerminalSession,
+  type TerminalTranscript,
+} from "@openbot/contracts"
+import { BotService, CurrentProfile } from "@openbot/core"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { HarnessProfiles } from "../src/profiles.ts"
 import {
+  continueTerminalSession,
   type TerminalSessionReader,
   TerminalSessions,
   TerminalSessionsLayer,
@@ -261,5 +272,77 @@ describe("TerminalSessions.read", () => {
     const exit = await run(reader, [], (s) => s.read("--help"))
     expect(notFoundId(exit)).toBe("--help")
     expect(calls).toBe(0)
+  })
+})
+
+describe("continuing a terminal session in OpenBot", () => {
+  const created: Array<{ readonly input: BotCreateInput; readonly options: unknown }> = []
+  const botsLayer = Layer.succeed(BotService, {
+    create: (input: BotCreateInput, options: unknown) =>
+      Effect.sync(() => {
+        created.push({ input, options })
+        return { id: "bot_1" } as unknown as Bot
+      }),
+  } as unknown as BotService["Service"])
+
+  const held = (
+    cwd: string | undefined,
+    title = "Fix the flaky upload test",
+    holder = WORK,
+  ): TerminalSessionReader => ({
+    list: async () => [],
+    read: async (_dir, id) => ({
+      session: { ...session(id, 1, title), ...(cwd === undefined ? {} : { cwd }) },
+      items: [],
+      earlierOmitted: 0,
+    }),
+    version: async (dir) => (dir === holder ? "v1" : undefined),
+  })
+
+  const continueWith = (reader: TerminalSessionReader, profiles: ReadonlyArray<HarnessProfile>) =>
+    Effect.runPromiseExit(
+      continueTerminalSession(ID_A).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
+            profilesLayer(profiles),
+            botsLayer,
+          ),
+        ),
+        Effect.provideService(CurrentProfile, { id: "owner" as OwnerProfileId }),
+      ),
+    )
+
+  test("creates a quiet bot on the account that holds the session, linked to its id and folder", async () => {
+    created.length = 0
+    const exit = await continueWith(held("/home/maya/src/app"), [profile("work", `${WORK}/`)])
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(created).toEqual([
+      {
+        input: {
+          name: "Fix the flaky upload test",
+          harness: { kind: "claude", profileId: "work" },
+          clientNonce: `terminal-session-${ID_A}`,
+        },
+        options: { introduce: false, terminalSession: { sessionId: ID_A, cwd: "/home/maya/src/app" } },
+      },
+    ])
+  })
+
+  test("a session on an account OpenBot does not have asks for that account first", async () => {
+    created.length = 0
+    const exit = await continueWith(held("/home/maya/src/app", "Fix it", CANONICAL), [
+      profile("default", `${HOME}/.config/openbot/claude`),
+    ])
+    const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+    expect(error).toBeInstanceOf(InvalidInput)
+    expect((error as InvalidInput).message).toContain(CANONICAL)
+    expect(created).toEqual([])
+  })
+
+  test("a long title is cut to a valid bot name", async () => {
+    created.length = 0
+    await continueWith(held("/home/maya/src/app", `${"a".repeat(70)}`), [profile("work", WORK)])
+    expect(created[0]?.input.name).toBe("a".repeat(64))
   })
 })

@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  claudeSessionOpenInTerminal,
   claudeTerminalSessionVersion,
   listClaudeTerminalSessions,
   readClaudeTerminalSession,
@@ -106,5 +107,39 @@ describe("terminal sessions read through the SDK in a child process", () => {
     expect(await claudeTerminalSessionVersion(first, ID_B)).toBeUndefined()
     writeFileSync(join(first, "projects", "-tmp-app", `${ID_A}.jsonl`), "\n", { flag: "a" })
     expect(await claudeTerminalSessionVersion(first, ID_A)).not.toBe(before)
+  })
+})
+
+describe("a session open in a terminal", () => {
+  const ownStart = () => {
+    const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8")
+    return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19])
+  }
+  const withMarker = (marker: Record<string, unknown>): string => {
+    const root = mkdtempSync(join(tmpdir(), "openbot-terminal-markers-"))
+    roots.push(root)
+    mkdirSync(join(root, "sessions"))
+    writeFileSync(join(root, "sessions", `${String(marker.pid)}.json`), JSON.stringify(marker))
+    return root
+  }
+
+  test.skipIf(!existsSync("/proc/self/stat"))("a live terminal process holding the session counts", async () => {
+    const live = withMarker({ pid: process.pid, procStart: ownStart(), sessionId: ID_A, kind: "interactive" })
+    expect(await claudeSessionOpenInTerminal(live, ID_A)).toBe(true)
+    expect(await claudeSessionOpenInTerminal(live, ID_B)).toBe(false)
+  })
+
+  test.skipIf(!existsSync("/proc/self/stat"))(
+    "a marker whose process id now belongs to another process does not count",
+    async () => {
+      const reused = withMarker({ pid: process.pid, procStart: ownStart() - 1, sessionId: ID_A })
+      expect(await claudeSessionOpenInTerminal(reused, ID_A)).toBe(false)
+    },
+  )
+
+  test("a marker left by a terminal that exited does not count", async () => {
+    const stale = withMarker({ pid: 2 ** 22 + 1, procStart: 1, sessionId: ID_A })
+    expect(await claudeSessionOpenInTerminal(stale, ID_A)).toBe(false)
+    expect(await claudeSessionOpenInTerminal(join(stale, "missing"), ID_A)).toBe(false)
   })
 })

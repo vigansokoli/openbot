@@ -7,7 +7,7 @@ import {
   type TerminalTranscript as TerminalTranscriptType,
 } from "@openbot/contracts"
 import { Schema } from "effect"
-import { readdir, stat } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { profileEnv } from "./profile.ts"
@@ -83,4 +83,35 @@ export const claudeTerminalSessionVersion = async (
   }
   if (firstFailure !== undefined) throw firstFailure
   return undefined
+}
+
+const processStartOf = async (pid: number): Promise<string | undefined> => {
+  const line = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => undefined)
+  return line?.slice(line.lastIndexOf(")") + 2).split(" ")[19]
+}
+
+const isRunning = async (pid: number, procStart: unknown): Promise<boolean> => {
+  const started = await processStartOf(pid)
+  if (started !== undefined) return procStart === undefined || String(procStart) === started
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const claudeSessionOpenInTerminal = async (configDir: string, sessionId: string): Promise<boolean> => {
+  const markers = join(configDir, "sessions")
+  const names = await readdir(markers).catch(() => [])
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue
+    const marker: unknown = await readFile(join(markers, name), "utf8")
+      .then((text) => JSON.parse(text))
+      .catch(() => undefined)
+    if (typeof marker !== "object" || marker === null) continue
+    const { sessionId: markedSession, pid, procStart } = marker as Record<string, unknown>
+    if (markedSession === sessionId && typeof pid === "number" && (await isRunning(pid, procStart))) return true
+  }
+  return false
 }

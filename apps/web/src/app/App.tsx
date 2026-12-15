@@ -378,6 +378,7 @@ export function App(): ReactNode {
               <TerminalView
                 sessionId={terminal.sessionId}
                 onOpen={openTerminal}
+                onContinued={select}
                 onClose={phone ? nav.back : closeTerminal}
               />
             ) : conversationId ? (

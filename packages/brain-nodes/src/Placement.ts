@@ -112,7 +112,7 @@ export const makePlacementService = Effect.gen(function* () {
 
         const workspacePath = workspacePathFor({ node: host, botId: bot.id, dataDir })
         // the harness process always runs on the brain; its cwd must exist
-        const harnessCwd = dataDir.workspaceDir(bot.id)
+        const harnessCwd = bot.terminalSession?.cwd ?? dataDir.workspaceDir(bot.id)
         yield* ensureBrainDir(harnessCwd, bot.id, host.id)
         if (host.id !== LOCAL_NODE_ID) yield* ensureNodeDir(host.id, bot.id, workspacePath)
 
@@ -155,7 +155,7 @@ export const makePlacementService = Effect.gen(function* () {
           codexEnvironment,
           toolsets: plan.toolsets,
           ...(plan.sharedScreen ? { sharedScreen: true } : {}),
-          promptAppend: placementPrompt(plan, host, workspacePath, others),
+          promptAppend: placementPrompt(plan, host, bot.terminalSession?.cwd ?? workspacePath, others),
           release,
         }
         return placement

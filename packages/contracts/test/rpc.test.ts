@@ -150,6 +150,7 @@ const V1_RPCS = [
   "ntfy.test",
   "ntfy.setSends",
   "ntfy.setQuietAtComputer",
+  "terminalSessions.continue",
   "terminalSessions.list",
   "terminalSessions.read",
   "usage.byBot",

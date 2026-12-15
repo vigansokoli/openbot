@@ -231,6 +231,22 @@ const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromis
 const tags = (events: ReadonlyArray<HarnessEvent>) => events.map((e) => e._tag)
 
 describe("Claude session (fake query)", () => {
+  test("a bot linked to a terminal session loads the owner's Claude Code setup instead of the clean room", () =>
+    run(
+      Effect.gen(function* () {
+        const env = yield* makeEnv()
+        const link = { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: env.input.placement.harnessCwd }
+        yield* env.driver.openSession({ ...env.input, bot: { ...env.input.bot, terminalSession: link } })
+        const options = env.fake().options
+        expect(options.settingSources).toEqual(["user", "project", "local"])
+        expect(options.strictMcpConfig).toBe(false)
+        expect(options.settings).toBeUndefined()
+        expect(options.systemPrompt).toMatchObject({ preset: "claude_code", append: "You are Scout, an OpenBot." })
+        expect(options.allowedTools).toEqual(["mcp__openbot__*"])
+        expect(env.fake().mcpCalls).toHaveLength(1)
+      }),
+    ))
+
   test("open: clean-room options, no MCP on argv, setMcpServers with headers, SessionBound first", () =>
     run(
       Effect.gen(function* () {

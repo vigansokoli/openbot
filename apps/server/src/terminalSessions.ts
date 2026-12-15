@@ -1,4 +1,11 @@
-import { NotFound, TERMINAL_SESSIONS_LIMIT, type TerminalSession, type TerminalTranscript } from "@openbot/contracts"
+import {
+  InvalidInput,
+  NotFound,
+  TERMINAL_SESSIONS_LIMIT,
+  type TerminalSession,
+  type TerminalTranscript,
+} from "@openbot/contracts"
+import { BotService, MAX_BOT_NAME_LENGTH } from "@openbot/core"
 import {
   canonicalClaudeDir,
   claudeTerminalSessionVersion,
@@ -29,16 +36,25 @@ interface HeldCopy {
   readonly version: string
 }
 
-const newest = (transcripts: ReadonlyArray<TerminalTranscript | undefined>): TerminalTranscript | undefined =>
-  transcripts.reduce<TerminalTranscript | undefined>(
+export interface HeldTranscript {
+  readonly configDir: string
+  readonly transcript: TerminalTranscript
+}
+
+const newest = (held: ReadonlyArray<HeldTranscript | undefined>): HeldTranscript | undefined =>
+  held.reduce<HeldTranscript | undefined>(
     (best, next) =>
-      next !== undefined && (best === undefined || best.session.lastModified < next.session.lastModified) ? next : best,
+      next !== undefined &&
+      (best === undefined || best.transcript.session.lastModified < next.transcript.session.lastModified)
+        ? next
+        : best,
     undefined,
   )
 
 export interface TerminalSessionsShape {
   readonly list: Effect.Effect<ReadonlyArray<TerminalSession>>
   readonly read: (sessionId: string) => Effect.Effect<TerminalTranscript, NotFound>
+  readonly locate: (sessionId: string) => Effect.Effect<HeldTranscript, NotFound>
 }
 
 export class TerminalSessions extends Context.Service<TerminalSessions, TerminalSessionsShape>()(
@@ -69,21 +85,24 @@ export const TerminalSessionsLayer = (options?: {
 
       const readCopies = async (copies: ReadonlyArray<HeldCopy>, sessionId: string) => {
         const failures: Array<{ readonly configDir: string; readonly error: unknown }> = []
-        const transcripts = await Promise.all(
+        const held = await Promise.all(
           copies.map(({ configDir }) =>
-            reader.read(configDir, sessionId).catch((error: unknown) => {
-              failures.push({ configDir, error })
-              return undefined
-            }),
+            reader.read(configDir, sessionId).then(
+              (transcript) => (transcript === undefined ? undefined : { configDir, transcript }),
+              (error: unknown) => {
+                failures.push({ configDir, error })
+                return undefined
+              },
+            ),
           ),
         )
-        return { transcript: newest(transcripts), failures }
+        return { held: newest(held), failures }
       }
 
       const inFlight = new Map<string, ReturnType<typeof readCopies>>()
       const cached = new Map<
         string,
-        { readonly key: string; readonly readNumber: number; readonly transcript: TerminalTranscript }
+        { readonly key: string; readonly readNumber: number; readonly held: HeldTranscript }
       >()
       let readsStarted = 0
 
@@ -93,8 +112,8 @@ export const TerminalSessionsLayer = (options?: {
         const readNumber = readsStarted++
         const started = readCopies(copies, sessionId)
           .then((result) => {
-            if (result.transcript !== undefined && result.failures.length === 0)
-              remember(sessionId, key, readNumber, result.transcript)
+            if (result.held !== undefined && result.failures.length === 0)
+              remember(sessionId, key, readNumber, result.held)
             return result
           })
           .finally(() => inFlight.delete(key))
@@ -102,11 +121,11 @@ export const TerminalSessionsLayer = (options?: {
         return started
       }
 
-      const remember = (sessionId: string, key: string, readNumber: number, transcript: TerminalTranscript) => {
+      const remember = (sessionId: string, key: string, readNumber: number, held: HeldTranscript) => {
         const known = cached.get(sessionId)
         if (known !== undefined && known.readNumber > readNumber) return
         cached.delete(sessionId)
-        cached.set(sessionId, { key, readNumber, transcript })
+        cached.set(sessionId, { key, readNumber, held })
         for (const oldest of cached.keys()) {
           if (cached.size <= CACHED_TRANSCRIPTS) break
           cached.delete(oldest)
@@ -145,7 +164,7 @@ export const TerminalSessionsLayer = (options?: {
         return [...byId.values()].sort((a, b) => b.lastModified - a.lastModified).slice(0, TERMINAL_SESSIONS_LIMIT)
       })
 
-      const read = (sessionId: string) =>
+      const locate = (sessionId: string) =>
         Effect.gen(function* () {
           const missing = new NotFound({ entity: "terminal session", id: sessionId })
           if (!SESSION_ID.test(sessionId)) return yield* Effect.fail(missing)
@@ -153,14 +172,41 @@ export const TerminalSessionsLayer = (options?: {
           if (copies.length === 0) return yield* Effect.fail(missing)
           const key = `${sessionId}|${copies.map((c) => `${c.configDir}=${c.version}`).join("|")}`
           const known = cached.get(sessionId)
-          if (known?.key === key) return known.transcript
-          const { transcript, failures } = yield* Effect.promise(() => readShared(key, copies, sessionId))
+          if (known?.key === key) return known.held
+          const { held, failures } = yield* Effect.promise(() => readShared(key, copies, sessionId))
           for (const { configDir, error } of failures)
             yield* Effect.logWarning(`Could not read terminal session ${sessionId} in ${configDir}`, error)
-          if (transcript === undefined) return yield* Effect.fail(missing)
-          return transcript
+          if (held === undefined) return yield* Effect.fail(missing)
+          return held
         })
 
-      return { list, read }
+      const read = (sessionId: string) => Effect.map(locate(sessionId), (held) => held.transcript)
+
+      return { list, read, locate }
     }),
   )
+
+export const continueTerminalSession = (sessionId: string) =>
+  Effect.gen(function* () {
+    const terminalSessions = yield* TerminalSessions
+    const profiles = yield* HarnessProfiles
+    const bots = yield* BotService
+    const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
+    const { cwd, title } = transcript.session
+    if (cwd === undefined) return yield* new InvalidInput({ message: "This session has no folder to continue in." })
+    const account = (yield* profiles.list("claude")).find(
+      (profile) => profile.configDir !== undefined && resolve(profile.configDir) === configDir,
+    )
+    if (account === undefined)
+      return yield* new InvalidInput({
+        message: `This session belongs to the Claude account in ${configDir}. Add that account in Settings › Accounts first.`,
+      })
+    return yield* bots.create(
+      {
+        name: title.slice(0, MAX_BOT_NAME_LENGTH).trim(),
+        harness: { kind: "claude", profileId: account.id },
+        clientNonce: `terminal-session-${sessionId}`,
+      },
+      { introduce: false, terminalSession: { sessionId, cwd } },
+    )
+  })

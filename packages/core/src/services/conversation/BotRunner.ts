@@ -312,6 +312,8 @@ interface TurnFailure {
 
 const fail = (code: string, message: string, retryable = false): TurnFailure => ({ code, message, retryable })
 
+const SESSION_IN_TERMINAL = "session-in-terminal"
+
 /** Every delivery in it came from a voice call: the turn stays out of the chat. */
 const voiceTurn = (deliveries: ReadonlyArray<Delivery>): true | undefined =>
   deliveries.length > 0 && deliveries.every((d) => d.voice === true) ? true : undefined
@@ -686,7 +688,12 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         let open: OpenSession
         if (first._tag === "Success") {
           open = first.success
-        } else if (resumeId !== undefined && first.failure.code !== "not-installed" && first.failure.code !== "auth") {
+        } else if (
+          resumeId !== undefined &&
+          bot.terminalSession === undefined &&
+          first.failure.code !== "not-installed" &&
+          first.failure.code !== "auth"
+        ) {
           // The stored native session cannot be resumed: start a fresh one (and say so).
           yield* orDie(deps.bots.clearSession(botId))
           forgetCursors()
@@ -727,6 +734,13 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         const driver = yield* deps.registry
           .get(bot.harness.kind, bot.harness.profileId)
           .pipe(Effect.mapError((e) => fail("harness-unavailable", e.message)))
+        if (bot.terminalSession !== undefined && driver.sessionOpenInTerminal !== undefined) {
+          const inTerminal = yield* driver.sessionOpenInTerminal(bot.terminalSession.sessionId)
+          if (inTerminal)
+            return yield* Effect.fail(
+              fail(SESSION_IN_TERMINAL, "this session is open in a terminal. Close it there, then retry.", true),
+            )
+        }
         const ownerOnly = yield* ownerOnlySkills(deps.skills, bot.skills).pipe(inProfile(bot.ownerProfileId))
         const config: SessionConfig = { signature: signatureOf(bot, ownerOnly), ownerOnlySkills: ownerOnly }
         const current = state.session
@@ -1007,8 +1021,8 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
 
         const opened = yield* Effect.result(ensureSession(bot, conversationId))
         if (opened._tag === "Failure") {
-          state.openFailures++
           const { code, message, retryable } = opened.failure
+          if (code !== SESSION_IN_TERMINAL) state.openFailures++
           return { _tag: "failed", code, message: `Couldn't start ${bot.harness.kind}: ${message}`, retryable }
         }
         const { open, turnContext } = opened.success
@@ -1634,12 +1648,19 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
     const compactMs = Math.min(Duration.toMillis(Duration.fromInputUnsafe(deps.options.idleCompactAfter)), idleMs)
     const waitForWork = (ms: number) => Effect.timeoutOption(Queue.take(signal), Duration.millis(ms))
 
+    const handBackTerminalSession = Effect.gen(function* () {
+      const bot = yield* orDie(deps.bots.get(botId))
+      if (Option.isSome(bot) && bot.value.terminalSession !== undefined)
+        yield* dropSession("handed back to the terminal")
+    })
+
     const loop: Effect.Effect<void> = Effect.gen(function* () {
       for (;;) {
         const next = yield* takeNext
         if (next === "exit") return
         if (next !== undefined) {
           yield* runTurn(next)
+          yield* handBackTerminalSession
           continue
         }
         if (Option.isSome(yield* waitForWork(compactMs))) continue

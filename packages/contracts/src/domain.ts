@@ -100,6 +100,12 @@ export const BotHarness = Schema.Struct({
 })
 export type BotHarness = typeof BotHarness.Type
 
+export const TerminalSessionLink = Schema.Struct({
+  sessionId: NonEmptyString,
+  cwd: NonEmptyString,
+})
+export type TerminalSessionLink = typeof TerminalSessionLink.Type
+
 export const BotNotify = Schema.Literals(["all", "mentions", "none"])
 export type BotNotify = typeof BotNotify.Type
 
@@ -143,6 +149,7 @@ export const Bot = Schema.Struct({
   skills: Schema.Array(SkillName).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** Its voice on calls (experiment): a Kokoro voice id; absent: one picked for it. */
   voice: Schema.optionalKey(Schema.String),
+  terminalSession: Schema.optionalKey(TerminalSessionLink),
   createdAt: Millis,
   updatedAt: Millis,
 })

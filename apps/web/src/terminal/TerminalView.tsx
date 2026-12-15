@@ -1,14 +1,15 @@
-import { ChevronLeft, SquareTerminal, X } from "lucide-react"
+import { ChevronLeft, MessageSquare, SquareTerminal, X } from "lucide-react"
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react"
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Option } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import type { TerminalItem, TerminalSession } from "@openbot/contracts"
+import type { ConversationId, TerminalItem, TerminalSession } from "@openbot/contracts"
 import { formatTimestamp } from "@openbot/app-model"
 import { terminalSessionsAtom, terminalTranscriptAtom } from "@openbot/client"
-import { Icon, IconButton, Spinner, cn } from "@openbot/ui"
+import { Icon, IconButton, PillButton, Spinner, cn } from "@openbot/ui"
 import { Markdown } from "../chat/Markdown.tsx"
 import { useLayoutMode } from "../app/layout.ts"
+import { ErrorLine, useCommand } from "../details/kit.tsx"
 
 const LIST_REFRESH_MS = 10_000
 const TRANSCRIPT_REFRESH_MS = 3_000
@@ -32,11 +33,13 @@ const folderOf = (cwd: string | undefined): string | undefined => cwd?.replace(/
 function Header({
   title,
   subtitle,
+  action,
   onBack,
   onClose,
 }: {
   readonly title: string
   readonly subtitle?: string | undefined
+  readonly action?: ReactNode
   readonly onBack?: (() => void) | undefined
   readonly onClose?: (() => void) | undefined
 }): ReactNode {
@@ -45,7 +48,7 @@ function Header({
   return (
     <div
       className={cn(
-        "mx-auto flex w-full max-w-[992px] shrink-0 items-center gap-2 px-4 pb-2.5",
+        "mx-auto flex w-full max-w-[992px] shrink-0 flex-wrap items-center gap-2 px-4 pb-2.5",
         phone
           ? "pt-[calc(6px+env(safe-area-inset-top))]"
           : mode === "tablet"
@@ -59,6 +62,7 @@ function Header({
         <h1 className="truncate text-base font-medium text-fg">{title}</h1>
         {subtitle && <p className="truncate text-xs text-fg-tertiary">{subtitle}</p>}
       </div>
+      {action}
       {onClose && <IconButton icon={X} label="Close" size={36} onClick={onClose} data-testid="terminal-close" />}
     </div>
   )
@@ -158,12 +162,42 @@ function Item({ item }: { readonly item: TerminalItem }): ReactNode {
   return <Markdown text={item.text} className="px-1 text-sm text-fg" />
 }
 
+function ContinueButton({
+  sessionId,
+  onContinued,
+}: {
+  readonly sessionId: string
+  readonly onContinued: (conversationId: ConversationId) => void
+}): ReactNode {
+  const continueHere = useCommand("terminalSessions.continue", sessionId)
+  return (
+    <>
+      <PillButton
+        size="md"
+        variant="secondary"
+        leadingIcon={MessageSquare}
+        loading={continueHere.pending}
+        onClick={async () => {
+          const r = await continueHere.run({ sessionId })
+          if (r.ok) onContinued(r.value.directConversationId)
+        }}
+        data-testid="terminal-continue"
+      >
+        Continue here
+      </PillButton>
+      {continueHere.error && <ErrorLine className="basis-full">{continueHere.error}</ErrorLine>}
+    </>
+  )
+}
+
 function SessionTranscript({
   sessionId,
   onBack,
+  onContinued,
 }: {
   readonly sessionId: string
   readonly onBack: () => void
+  readonly onContinued: (conversationId: ConversationId) => void
 }): ReactNode {
   const atom = terminalTranscriptAtom(sessionId)
   const result = useAtomValue(atom)
@@ -181,7 +215,12 @@ function SessionTranscript({
   const folder = folderOf(transcript?.session.cwd)
   return (
     <>
-      <Header title={transcript?.session.title ?? "Terminal session"} subtitle={folder} onBack={onBack} />
+      <Header
+        title={transcript?.session.title ?? "Terminal session"}
+        subtitle={folder}
+        action={<ContinueButton sessionId={sessionId} onContinued={onContinued} />}
+        onBack={onBack}
+      />
       <div
         ref={scroller}
         onScroll={(e) => {
@@ -219,10 +258,12 @@ function SessionTranscript({
 export function TerminalView({
   sessionId,
   onOpen,
+  onContinued,
   onClose,
 }: {
   readonly sessionId: string | undefined
   readonly onOpen: (sessionId?: string | undefined) => void
+  readonly onContinued: (conversationId: ConversationId) => void
   readonly onClose: () => void
 }): ReactNode {
   return (
@@ -234,7 +275,12 @@ export function TerminalView({
       {sessionId === undefined ? (
         <SessionList onOpen={onOpen} onClose={onClose} />
       ) : (
-        <SessionTranscript key={sessionId} sessionId={sessionId} onBack={() => onOpen(undefined)} />
+        <SessionTranscript
+          key={sessionId}
+          sessionId={sessionId}
+          onBack={() => onOpen(undefined)}
+          onContinued={onContinued}
+        />
       )}
     </main>
   )

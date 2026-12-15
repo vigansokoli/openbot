@@ -19,6 +19,7 @@ import type {
   SectionId,
   SidebarItemRef,
   SidebarPlace,
+  TerminalSessionLink,
 } from "@openbot/contracts"
 import {
   Conflict,
@@ -69,6 +70,8 @@ import { renderTurnContext } from "./InstructionRenderer.ts"
 export const MAX_BOT_NAME_LENGTH = 64
 export const MAX_SECTION_NAME_LENGTH = 64
 const RESERVED_NAMES = new Set(["everyone"])
+const STAYS_ON_TERMINAL_SESSION =
+  "This bot continues a terminal session, so it keeps that session, its account and this computer."
 const botNonceKey = (nonce: string) => `brain.botNonce.${nonce}`
 
 /**
@@ -220,7 +223,11 @@ export const BotServiceLive: Layer.Layer<
 
     const create = Effect.fn("BotService.create")(function* (
       input: BotCreateInput,
-      options?: { readonly autonomyCeiling?: BotAutonomy | undefined; readonly introduce?: boolean | undefined },
+      options?: {
+        readonly autonomyCeiling?: BotAutonomy | undefined
+        readonly introduce?: boolean | undefined
+        readonly terminalSession?: TerminalSessionLink | undefined
+      },
     ) {
       const profileId = yield* currentProfileId
       const nonces = settingsRepo.forProfile(profileId)
@@ -259,6 +266,7 @@ export const BotServiceLive: Layer.Layer<
         autonomy,
         projectFolders: [],
         skills: [],
+        terminalSession: options?.terminalSession,
         createdAt: now,
         updatedAt: now,
       })
@@ -277,6 +285,15 @@ export const BotServiceLive: Layer.Layer<
             hiddenFromSidebar: false,
             epoch: yield* ids.next("epc"),
           })
+          if (bot.terminalSession !== undefined)
+            yield* orDie(
+              bots.setSession({
+                botId: id,
+                driver: harness.kind,
+                nativeSessionId: bot.terminalSession.sessionId,
+                updatedAt: now,
+              }),
+            )
           yield* orDie(nonces.set(botNonceKey(input.clientNonce), id))
         }),
       )
@@ -375,6 +392,8 @@ export const BotServiceLive: Layer.Layer<
         next.harness.kind !== before.harness.kind ||
         normalizeProfileId(next.harness.profileId) !== normalizeProfileId(before.harness.profileId) ||
         next.hostNodeId !== before.hostNodeId
+      if (relocated && before.terminalSession !== undefined)
+        return yield* new Conflict({ reason: STAYS_ON_TERMINAL_SESSION })
       if (relocated) {
         // A different driver, account or host cannot resume the native sessions (they live in the
         // harness's config home): stop and forget them.
@@ -591,7 +610,12 @@ export const BotServiceLive: Layer.Layer<
         const rendered = yield* renderer.render({ bot, placement })
         return { instructions: `${rendered.text}\n\n${renderTurnContext(rendered.turnContext)}`, memory: botMemory }
       }),
-      newSession: (botId) => Effect.andThen(getBot(botId), orchestrator.newSession({ botId })),
+      newSession: (botId) =>
+        Effect.flatMap(getBot(botId), (bot) =>
+          bot.terminalSession !== undefined
+            ? Effect.fail(new Conflict({ reason: STAYS_ON_TERMINAL_SESSION }))
+            : orchestrator.newSession({ botId }),
+        ),
       compact: (botId) => Effect.andThen(getBot(botId), orchestrator.compact({ botId })),
       listSections: profileSections,
       createSection,

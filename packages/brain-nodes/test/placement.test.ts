@@ -185,6 +185,18 @@ describe("placement matrix (D1.5)", () => {
 })
 
 describe("placement details", () => {
+  test("a bot linked to a terminal session runs in that session's folder; its workspace stays for files", async () => {
+    const folder = join(dir.path, "projects", "app")
+    const bot = botOn(LOCAL_NODE_ID, {
+      terminalSession: { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: folder },
+    })
+    const placement = await resolveIn([hosts.local], bot, "claude")
+    expect(placement.harnessCwd).toBe(folder)
+    expect(placement.workspacePath).toBe(join(dir.path, "bots", "bot_ada", "workspace"))
+    expect(placement.promptAppend).toContain(`in ${folder}.`)
+    expect(placement.promptAppend).not.toContain(placement.workspacePath)
+  })
+
   test("codex-environment: relay URL on the internal listener, bearer grant, node cwd; release revokes it", () =>
     run(
       Effect.gen(function* () {

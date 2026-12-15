@@ -102,6 +102,7 @@ export interface QueryOptionsInput {
 /** The per-bot isolation recipe as SDK `Options` (no `mcpServers`: see `mcpServersConfig`). */
 export const buildQueryOptions = (input: QueryOptionsInput): SdkOptions => {
   const { bot, placement, instructions, model, effort } = input.session
+  const linkedToTerminal = bot.terminalSession !== undefined
   const settings: NonNullable<Exclude<SdkOptions["settings"], string>> = {
     disableAllHooks: true,
     disableClaudeAiConnectors: true,
@@ -123,9 +124,9 @@ export const buildQueryOptions = (input: QueryOptionsInput): SdkOptions => {
       // Persona/placement edits must apply on resume (§4.3.7), not stay frozen in the snapshot.
       snapshot: false,
     },
-    settingSources: [],
-    strictMcpConfig: true,
-    settings,
+    settingSources: linkedToTerminal ? ["user", "project", "local"] : [],
+    strictMcpConfig: !linkedToTerminal,
+    ...(linkedToTerminal ? {} : { settings }),
     permissionMode: "default",
     includePartialMessages: true,
     allowedTools: [...PREAPPROVED_TOOLS],

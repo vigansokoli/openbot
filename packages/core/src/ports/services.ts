@@ -123,6 +123,7 @@ import type {
   TaskDetail,
   TaskId,
   TaskStoppedBy,
+  TerminalSessionLink,
   TranscriptEntry,
   TranscriptPage,
   TranscriptWindow,
@@ -341,7 +342,11 @@ export class BotService extends Context.Service<
      */
     readonly create: (
       input: BotCreateInput,
-      options?: { readonly autonomyCeiling?: BotAutonomy | undefined; readonly introduce?: boolean | undefined },
+      options?: {
+        readonly autonomyCeiling?: BotAutonomy | undefined
+        readonly introduce?: boolean | undefined
+        readonly terminalSession?: TerminalSessionLink | undefined
+      },
     ) => Effect.Effect<Bot, NotFound | InvalidInput | Conflict | HarnessUnavailable, CurrentProfile>
     /**
      * `bots.update`. Changing `harness.kind` or `hostNodeId` stops the bot's runners and drops native

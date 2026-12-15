@@ -2372,6 +2372,10 @@ export class MockBrain {
         })(),
       "rules.delete": ({ ruleId }) => sync(() => void this.rules.delete(ruleId))(),
       "usage.byBot": () => Effect.succeed([...this.usage.values()]),
+      "terminalSessions.continue": ({ sessionId }) =>
+        sessionId === MOCK_TERMINAL_SESSION.id
+          ? sync(() => this.createBot({ name: MOCK_TERMINAL_SESSION.title, harness: { kind: "claude" } }))()
+          : Effect.fail(new NotFound({ entity: "terminal session", id: sessionId })),
       "terminalSessions.list": () => Effect.succeed([MOCK_TERMINAL_SESSION]),
       "terminalSessions.read": ({ sessionId }) =>
         sessionId === MOCK_TERMINAL_SESSION.id

@@ -152,6 +152,8 @@ export interface TestDriverControl {
    * turn, D2.1). Dies when the bot has no session.
    */
   readonly inject: (botId: BotId, ...events: ReadonlyArray<HarnessEvent>) => Effect.Effect<void>
+  readonly setOpenInTerminal: (nativeSessionId: string, open: boolean) => Effect.Effect<void>
+  readonly failResumeOf: (nativeSessionId: string) => Effect.Effect<void>
 }
 
 export class TestDriver extends Context.Service<TestDriver, TestDriverControl>()("openbot/test/TestDriver") {
@@ -172,6 +174,8 @@ export class TestDriver extends Context.Service<TestDriver, TestDriverControl>()
         /** The latest main session's event sink per bot (`inject`). */
         const sinks = new Map<BotId, (event: HarnessEvent) => Effect.Effect<void>>()
         let sessionCount = 0
+        const openInTerminal = new Set<string>()
+        const unresumable = new Set<string>()
 
         const gateOf = (botId: BotId) =>
           Effect.gen(function* () {
@@ -200,6 +204,8 @@ export class TestDriver extends Context.Service<TestDriver, TestDriverControl>()
           Effect.gen(function* () {
             const sessionNumber = ++sessionCount
             yield* Ref.update(opened, (all) => [...all, input])
+            if (input.nativeSessionId !== undefined && unresumable.has(input.nativeSessionId))
+              return yield* new HarnessError({ harness: kind, code: "other", message: "no such session" })
             const nativeSessionId = input.nativeSessionId ?? `native-${sessionNumber}`
             const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>()
             const scope = yield* Effect.scope
@@ -364,6 +370,7 @@ export class TestDriver extends Context.Service<TestDriver, TestDriverControl>()
           probe: Effect.succeed({ kind, installed: true, auth: { state: "signed-in" }, problems: [] }),
           listModels: Effect.succeed([]),
           openSession,
+          sessionOpenInTerminal: (nativeSessionId) => Effect.sync(() => openInTerminal.has(nativeSessionId)),
         }
         yield* registry.register(driver)
         return TestDriver.of({
@@ -380,6 +387,11 @@ export class TestDriver extends Context.Service<TestDriver, TestDriverControl>()
               if (sink === undefined) return Effect.die(new Error(`no session for ${botId}`))
               return Effect.forEach(events, sink, { discard: true })
             }),
+          setOpenInTerminal: (nativeSessionId, open) =>
+            Effect.sync(
+              () => void (open ? openInTerminal.add(nativeSessionId) : openInTerminal.delete(nativeSessionId)),
+            ),
+          failResumeOf: (nativeSessionId) => Effect.sync(() => void unresumable.add(nativeSessionId)),
         })
       }),
     )

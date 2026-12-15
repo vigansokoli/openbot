@@ -814,6 +814,11 @@ export class OpenBotRpcs extends RpcGroup.make(
 
   // terminal sessions
   Rpc.make("terminalSessions.list", { success: Schema.Array(TerminalSession), error: errors() }),
+  Rpc.make("terminalSessions.continue", {
+    payload: { sessionId: NonEmptyString },
+    success: Bot,
+    error: errors(NotFound, InvalidInput, Conflict, HarnessUnavailable),
+  }),
   Rpc.make("terminalSessions.read", {
     payload: { sessionId: NonEmptyString },
     success: TerminalTranscript,

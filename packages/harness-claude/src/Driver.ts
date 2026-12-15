@@ -23,10 +23,11 @@ import { cleanEnv, DEFAULT_MCP_TIMEOUT_MS } from "./config.ts"
 import { bunReadFile, type ReadFile } from "./input.ts"
 import { PROBE_TIMEOUT_MS, runProbe } from "./probe.ts"
 import { runQuota } from "./quota.ts"
-import { type ClaudeProfile, profileEnv } from "./profile.ts"
+import { type ClaudeProfile, defaultClaudeConfigDir, profileEnv } from "./profile.ts"
 import { type ClaudeQueryFunction, defaultQuery } from "./sdk.ts"
 import { HARNESS, ledgerHooks, openClaudeSession, type SessionDeps } from "./Session.ts"
 import { bundledClaudeExecutable, startClaudeSignIn } from "./signIn.ts"
+import { claudeSessionOpenInTerminal } from "./terminalSessionsProcess.ts"
 
 /** Declared, never faked (D2): what this driver actually implements. */
 export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
@@ -150,6 +151,8 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
           }),
         )
       }),
+      sessionOpenInTerminal: (nativeSessionId) =>
+        Effect.promise(() => claudeSessionOpenInTerminal(defaultClaudeConfigDir(env, config.home), nativeSessionId)),
       quota: runQuota({
         query,
         env,

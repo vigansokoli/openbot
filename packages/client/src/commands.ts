@@ -41,6 +41,7 @@ export const COMMAND_INVALIDATES: Partial<Record<CommandTag, ReadonlyArray<React
   "bots.delete": [Keys.session, Keys.botContext, Keys.routines, Keys.usage, Keys.harnessQuota],
   "bots.newSession": [Keys.botContext],
   "bots.compact": [Keys.botContext],
+  "terminalSessions.continue": [Keys.session, Keys.botContext, Keys.harnessQuota],
   "profiles.create": [],
   "profiles.rename": [],
   "profiles.switch": [],
