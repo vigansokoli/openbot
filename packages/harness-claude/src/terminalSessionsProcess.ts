@@ -6,7 +6,7 @@ import {
   TerminalTranscript,
   type TerminalTranscript as TerminalTranscriptType,
 } from "@openbot/contracts"
-import { Option, Schema } from "effect"
+import { Schema } from "effect"
 import { open, readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -71,14 +71,14 @@ const sessionFiles = async (configDir: string, sessionId: string) => {
     throw error
   })
   let firstFailure: unknown
-  const files: Array<{ readonly path: string; readonly version: string }> = []
+  const files: Array<{ readonly path: string; readonly size: number; readonly version: string }> = []
   for (const folder of folders) {
     const path = join(projects, folder, `${sessionId}.jsonl`)
     const file = await stat(path).catch((error: unknown) => {
       if (!isAbsent(error)) firstFailure ??= error
       return undefined
     })
-    if (file?.isFile() && file.size > 0) files.push({ path, version: `${file.mtimeMs}:${file.size}` })
+    if (file?.isFile() && file.size > 0) files.push({ path, size: file.size, version: `${file.mtimeMs}:${file.size}` })
   }
   if (files.length === 0 && firstFailure !== undefined) throw firstFailure
   return files.length === 1 ? files[0] : undefined
@@ -86,25 +86,28 @@ const sessionFiles = async (configDir: string, sessionId: string) => {
 
 const PROGRAMMATIC_ENTRYPOINTS = new Set(["sdk-cli", "sdk-ts", "sdk-py"])
 const DAEMON_SESSION_KINDS = new Set(["daemon", "daemon-worker"])
-const HEAD_BYTES = 65_536
+const END_BYTES = 65_536
+const LAST_REPLY_BYTES = 1_048_576
 
-const SessionHeadEntry = Schema.Struct({
-  entrypoint: Schema.optionalKey(Schema.String),
-  sessionKind: Schema.optionalKey(Schema.String),
-  parentUuid: Schema.optionalKey(Schema.Unknown),
-})
-const decodeHeadEntry = Schema.decodeUnknownOption(Schema.fromJsonString(SessionHeadEntry))
-
-const startedInATerminal = async (path: string): Promise<boolean> => {
+const readRange = async (path: string, from: number, length: number): Promise<string> => {
   const handle = await open(path, "r")
-  const head = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0).finally(() => handle.close())
-  const entries = head.buffer
-    .subarray(0, head.bytesRead)
-    .toString("utf8")
-    .split("\n")
-    .flatMap((line) => Option.toArray(decodeHeadEntry(line)))
-  const entrypoint = entries.find((entry) => entry.entrypoint !== undefined)?.entrypoint
-  const kind = entries.find((entry) => entry.parentUuid !== undefined)?.sessionKind
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, from)
+    return buffer.subarray(0, bytesRead).toString("utf8")
+  } finally {
+    await handle.close()
+  }
+}
+
+const stringFields = (text: string, field: string): Array<string> =>
+  [...text.matchAll(new RegExp(`"${field}": ?"((?:[^"\\\\]|\\\\.)*)"`, "g"))].map((match) => match[1]!)
+
+const startedInATerminal = async (path: string, size: number): Promise<boolean> => {
+  const head = await readRange(path, 0, END_BYTES)
+  const tail = size > END_BYTES ? await readRange(path, size - END_BYTES, END_BYTES) : head
+  const entrypoint = stringFields(head, "entrypoint")[0] ?? stringFields(tail, "entrypoint").at(-1)
+  const firstEntry = head.split("\n").find((line) => line.includes('"parentUuid":')) ?? head
+  const kind = stringFields(firstEntry, "sessionKind")[0]
   return !PROGRAMMATIC_ENTRYPOINTS.has(entrypoint ?? "") && !DAEMON_SESSION_KINDS.has(kind ?? "")
 }
 
@@ -113,7 +116,7 @@ export const claudeTerminalSessionVersion = async (
   sessionId: string,
 ): Promise<string | undefined> => {
   const file = await sessionFiles(configDir, sessionId)
-  return file !== undefined && (await startedInATerminal(file.path)) ? file.version : undefined
+  return file !== undefined && (await startedInATerminal(file.path, file.size)) ? file.version : undefined
 }
 
 export interface TerminalSessionModel {
@@ -134,7 +137,8 @@ export const claudeTerminalSessionModel = async (
 ): Promise<TerminalSessionModel> => {
   const file = await sessionFiles(configDir, sessionId)
   if (file === undefined) return {}
-  const lines = (await readFile(file.path, "utf8")).split("\n")
+  const from = Math.max(0, file.size - LAST_REPLY_BYTES)
+  const lines = (await readRange(file.path, from, LAST_REPLY_BYTES)).split("\n").slice(from > 0 ? 1 : 0)
   for (let i = lines.length - 1; i >= 0; i--) {
     const reply = decodeLastReply(lines[i]!)
     if (reply._tag === "None" || reply.value.message.model === "<synthetic>") continue

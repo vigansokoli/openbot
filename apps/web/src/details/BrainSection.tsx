@@ -4,7 +4,7 @@
 // shared ones). Same tokens as the Routines section.
 import { harnessModelsAtom, harnessStatusAtom, nodesAtom, settingsAtom } from "@openbot/client"
 import { useAtomValue } from "@effect/atom-react"
-import type { Bot, BotHarness, HarnessStatus, NodeId, NodeSummary } from "@openbot/contracts"
+import type { Bot, BotHarness, HarnessStatus, ModelInfo, NodeId, NodeSummary } from "@openbot/contracts"
 import { profileIdOf } from "@openbot/contracts"
 import { Icon, Menu, MenuItem, MenuLabel, Select, type SelectOption, cn } from "@openbot/ui"
 import { ChevronDown } from "lucide-react"
@@ -34,6 +34,11 @@ import {
 } from "./kit.tsx"
 
 const DEFAULT = "__default__"
+
+export const modelRowOf = (models: ReadonlyArray<ModelInfo>, saved: string | undefined): ModelInfo | undefined =>
+  saved === undefined
+    ? undefined
+    : (models.find((m) => m.id === saved) ?? models.find((m) => !m.default && m.resolvedModel === saved))
 
 export const effortChoices = (listed: ReadonlyArray<string>, saved: string | undefined): ReadonlyArray<string> =>
   saved && !listed.includes(saved) ? [...listed, saved] : listed
@@ -112,16 +117,15 @@ export function BrainSection({ bot }: { readonly bot: Bot }): ReactNode {
   const showAccount = accountOptions.length > 1 || botProfile !== "default"
 
   const modelList = models.value ?? []
-  const selectedModel = modelList.find((m) => m.id === bot.harness.model) ?? modelList.find((m) => m.default)
+  const savedRow = modelRowOf(modelList, bot.harness.model)
+  const selectedModel = savedRow ?? modelList.find((m) => m.default)
   const modelOptions: ReadonlyArray<SelectOption<string>> = [
     {
       value: DEFAULT,
       label: modelList.find((m) => m.default) ? `Default (${modelList.find((m) => m.default)!.label})` : "Default",
     },
     ...modelList.map((m) => ({ value: m.id, label: m.label || m.id })),
-    ...(bot.harness.model && !modelList.some((m) => m.id === bot.harness.model)
-      ? [{ value: bot.harness.model, label: bot.harness.model }]
-      : []),
+    ...(bot.harness.model && savedRow === undefined ? [{ value: bot.harness.model, label: bot.harness.model }] : []),
   ]
   const efforts = effortChoices(selectedModel?.efforts ?? [], bot.harness.effort)
 
@@ -180,7 +184,7 @@ export function BrainSection({ bot }: { readonly bot: Bot }): ReactNode {
         <SheetLine label="Model">
           <Select
             label="Model"
-            value={bot.harness.model ?? DEFAULT}
+            value={savedRow?.id ?? bot.harness.model ?? DEFAULT}
             options={modelOptions}
             disabled={models.loading && modelList.length === 0}
             onValueChange={(model) => void setHarness({ model, effort: undefined })}

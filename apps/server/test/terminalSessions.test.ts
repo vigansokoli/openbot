@@ -9,7 +9,7 @@ import {
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotService, CurrentProfile, DataDir } from "@openbot/core"
+import { BotRepo, BotService, CurrentProfile, DataDir } from "@openbot/core"
 import type { TerminalSessionModel } from "@openbot/harness-claude"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { HarnessProfiles } from "../src/profiles.ts"
@@ -299,6 +299,9 @@ describe("continuing a terminal session in OpenBot", () => {
         return { id: "bot_1" } as unknown as Bot
       }),
   } as unknown as BotService["Service"])
+  const everyProfileBots = Layer.succeed(BotRepo, {
+    list: Effect.sync(() => existing),
+  } as unknown as BotRepo["Service"])
 
   test("the bot gets the model and effort of the session's last reply", async () => {
     created.length = 0
@@ -342,6 +345,7 @@ describe("continuing a terminal session in OpenBot", () => {
             TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
             profilesLayer(profiles),
             botsLayer,
+            everyProfileBots,
           ),
         ),
         Effect.provideService(CurrentProfile, { id: "owner" as OwnerProfileId }),
@@ -387,11 +391,33 @@ describe("continuing a terminal session in OpenBot", () => {
 
   test("a session that already has a bot opens that bot", async () => {
     created.length = 0
-    const mine = { id: "bot_linked", terminalSession: { sessionId: ID_A, cwd: "/home/maya/src/app" } } as unknown as Bot
+    const mine = {
+      id: "bot_linked",
+      ownerProfileId: "owner",
+      terminalSession: { sessionId: ID_A, cwd: "/home/maya/src/app" },
+    } as unknown as Bot
     existing = [{ id: "bot_other" } as unknown as Bot, mine]
     const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", WORK)])
     existing = []
     expect(Exit.isSuccess(exit) ? exit.value : undefined).toBe(mine)
+    expect(created).toEqual([])
+  })
+
+  test("a session that a bot in another OpenBot profile continues is refused, so two bots never share it", async () => {
+    created.length = 0
+    existing = [
+      {
+        id: "bot_elsewhere",
+        ownerProfileId: "other",
+        terminalSession: { sessionId: ID_A, cwd: "/home/maya/src/app" },
+      } as unknown as Bot,
+    ]
+    const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", WORK)])
+    existing = []
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+      _tag: "Conflict",
+      reason: "A Bot in another OpenBot profile already continues this session.",
+    })
     expect(created).toEqual([])
   })
 

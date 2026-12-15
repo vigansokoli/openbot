@@ -248,6 +248,7 @@ export const ModelInfo = Schema.Struct({
   default: Schema.optionalKey(Schema.Boolean),
   /** Reasoning effort levels the model accepts, when known. */
   efforts: Schema.optionalKey(Schema.Array(Schema.String)),
+  resolvedModel: Schema.optionalKey(NonEmptyString),
 })
 export type ModelInfo = typeof ModelInfo.Type
 

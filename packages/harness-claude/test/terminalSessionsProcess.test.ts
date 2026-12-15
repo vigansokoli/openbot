@@ -146,6 +146,49 @@ describe("terminal sessions read through the SDK in a child process", () => {
     expect(await started({ sessionKind: "daemon-worker" })).toBeUndefined()
   })
 
+  test("an SDK session whose first message hides the entrypoint from the head is still refused by its tail", async () => {
+    const root = configDirWith(ID_A, "Fixture question")
+    const file = join(root, "projects", "-tmp-app", `${ID_A}.jsonl`)
+    const entry = (fields: Record<string, unknown>) => JSON.stringify({ sessionId: ID_A, parentUuid: null, ...fields })
+    writeFileSync(
+      file,
+      [
+        entry({ type: "user", message: { role: "user", content: "x".repeat(100_000) }, entrypoint: "sdk-ts" }),
+        entry({ type: "assistant", message: { role: "assistant", content: [] }, entrypoint: "sdk-ts" }),
+        "",
+      ].join("\n"),
+    )
+    expect(await claudeTerminalSessionVersion(root, ID_A)).toBeUndefined()
+  })
+
+  test("the model comes from the end of a large file, without reading all of it", async () => {
+    const root = configDirWith(ID_A, "Fixture question")
+    const reply = (model: string) =>
+      JSON.stringify({
+        type: "assistant",
+        sessionId: ID_A,
+        effort: "high",
+        message: { role: "assistant", model, content: [] },
+      })
+    const padding = JSON.stringify({
+      type: "user",
+      sessionId: ID_A,
+      message: { role: "user", content: "y".repeat(1_200_000) },
+    })
+    const file = join(root, "projects", "-tmp-app", `${ID_A}.jsonl`)
+    writeFileSync(file, [reply("claude-haiku-5-5"), padding, reply("claude-opus-5-5"), ""].join("\n"), { flag: "a" })
+    expect(await claudeTerminalSessionModel(root, ID_A)).toEqual({ model: "claude-opus-5-5", effort: "high" })
+    const onlyEarly = configDirWith(ID_B, "Fixture question")
+    writeFileSync(
+      join(onlyEarly, "projects", "-tmp-app", `${ID_B}.jsonl`),
+      [reply("claude-haiku-5-5"), padding, ""].join("\n"),
+      {
+        flag: "a",
+      },
+    )
+    expect(await claudeTerminalSessionModel(onlyEarly, ID_B)).toEqual({})
+  })
+
   test("an empty file with the same id elsewhere does not make the session ambiguous", async () => {
     const root = configDirWith(ID_A, "Fixture question")
     mkdirSync(join(root, "projects", "-tmp-stray"))

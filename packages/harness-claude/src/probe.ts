@@ -85,6 +85,7 @@ export const parseModels = (models: unknown): ReadonlyArray<ModelInfo> => {
     const id = str(entry.value)
     if (id === undefined || seen.has(id)) return []
     seen.add(id)
+    const resolvedModel = str(entry.resolvedModel)
     const efforts = Array.isArray(entry.supportedEffortLevels)
       ? entry.supportedEffortLevels.filter((e): e is string => typeof e === "string")
       : []
@@ -94,6 +95,7 @@ export const parseModels = (models: unknown): ReadonlyArray<ModelInfo> => {
         label: str(entry.displayName) ?? id,
         ...(id === "default" ? { default: true } : {}),
         ...(efforts.length > 0 ? { efforts } : {}),
+        ...(resolvedModel === undefined ? {} : { resolvedModel }),
       },
     ]
   })

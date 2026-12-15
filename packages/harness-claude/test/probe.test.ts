@@ -30,7 +30,7 @@ const INIT = {
       supportsEffort: true,
       supportedEffortLevels: ["low", "medium", "high"],
     },
-    { value: "haiku", displayName: "Haiku", description: "Fast" },
+    { value: "haiku", displayName: "Haiku", description: "Fast", resolvedModel: "claude-haiku-5-5" },
     { value: "haiku", displayName: "dup", description: "dup" },
     { value: "", displayName: "empty", description: "" },
   ],
@@ -68,7 +68,7 @@ describe("probe parsing", () => {
     expect(parsed.auth).toEqual({ state: "signed-in", label: "owner@example.com (Claude Team)" })
     expect(parsed.models).toEqual([
       { id: "default", label: "Default (recommended)", default: true, efforts: ["low", "medium", "high"] },
-      { id: "haiku", label: "Haiku" },
+      { id: "haiku", label: "Haiku", resolvedModel: "claude-haiku-5-5" },
     ])
     expect(parsed.problems).toEqual([])
   })

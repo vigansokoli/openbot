@@ -1,11 +1,12 @@
 import {
+  Conflict,
   InvalidInput,
   NotFound,
   TERMINAL_SESSIONS_LIMIT,
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotService, DataDir, isInsideWorkspace, MAX_BOT_NAME_LENGTH } from "@openbot/core"
+import { BotRepo, BotService, CurrentProfile, DataDir, isInsideWorkspace, MAX_BOT_NAME_LENGTH } from "@openbot/core"
 import {
   canonicalClaudeDir,
   claudeTerminalSessionModel,
@@ -203,8 +204,12 @@ export const continueTerminalSession = (sessionId: string) =>
     const terminalSessions = yield* TerminalSessions
     const profiles = yield* HarnessProfiles
     const bots = yield* BotService
-    const linked = (yield* bots.list).find((bot) => bot.terminalSession?.sessionId === sessionId)
-    if (linked !== undefined) return linked
+    const linked = (yield* Effect.orDie((yield* BotRepo).list)).find(
+      (bot) => bot.terminalSession?.sessionId === sessionId,
+    )
+    if (linked !== undefined && linked.ownerProfileId === (yield* CurrentProfile).id) return linked
+    if (linked !== undefined)
+      return yield* new Conflict({ reason: "A Bot in another OpenBot profile already continues this session." })
     const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
     const { cwd, title } = transcript.session
     if (cwd === undefined) return yield* new InvalidInput({ message: "This session has no folder to continue in." })
