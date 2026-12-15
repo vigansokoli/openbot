@@ -32,4 +32,8 @@ export type { ClaudeQueryFunction, ClaudeQueryHandle, ClaudeQueryParams } from "
 export { bundledClaudeExecutable, type ClaudeSignInInput, startClaudeSignIn } from "./signIn.ts"
 export { openClaudeSession, type SessionDeps } from "./Session.ts"
 export { toTerminalItems, toTerminalSession } from "./terminalSessions.ts"
-export { listClaudeTerminalSessions, readClaudeTerminalSession } from "./terminalSessionsProcess.ts"
+export {
+  listClaudeTerminalSessions,
+  claudeTerminalSessionVersion,
+  readClaudeTerminalSession,
+} from "./terminalSessionsProcess.ts"

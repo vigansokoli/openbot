@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { HarnessProfile, TerminalSession, TerminalTranscript } from "@openbot/contracts"
-import { Effect, Exit, Layer } from "effect"
+import { type HarnessProfile, NotFound, type TerminalSession, type TerminalTranscript } from "@openbot/contracts"
+import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { HarnessProfiles } from "../src/profiles.ts"
 import {
   type TerminalSessionReader,
@@ -62,6 +62,7 @@ describe("TerminalSessions.list", () => {
         return [session(ID_B, 200, "older copy"), session(ID_C, 250)]
       },
       read: async () => undefined,
+      version: async () => undefined,
     }
     const exit = await run(reader, [profile("default", CANONICAL), profile("work", `${WORK}/`)], (s) => s.list)
     expect(Exit.isSuccess(exit)).toBe(true)
@@ -78,41 +79,127 @@ describe("TerminalSessions.list", () => {
         return [session(ID_A, 100)]
       },
       read: async () => undefined,
+      version: async () => undefined,
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.list)
     expect(Exit.isSuccess(exit) && exit.value.map((s) => s.id)).toEqual([ID_A])
   })
 })
 
-describe("TerminalSessions.read", () => {
-  const transcript: TerminalTranscript = { session: session(ID_C, 1), items: [], earlierOmitted: 0 }
+const transcriptOf = (id: string, lastModified: number, title = "copy"): TerminalTranscript => ({
+  session: session(id, lastModified, title),
+  items: [],
+  earlierOmitted: 0,
+})
 
+const notFoundId = (exit: Exit.Exit<unknown, unknown>) => {
+  if (!Exit.isFailure(exit)) return undefined
+  const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+  return error instanceof NotFound ? error.id : undefined
+}
+
+describe("TerminalSessions.read", () => {
   test("finds the session in whichever account holds it", async () => {
+    const transcript = transcriptOf(ID_C, 1)
     const reader: TerminalSessionReader = {
       list: async () => [],
       read: async (dir, id) => (dir === WORK && id === ID_C ? transcript : undefined),
+      version: async (dir) => (dir === WORK ? "v1" : undefined),
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_C))
     expect(Exit.isSuccess(exit) && exit.value).toEqual(transcript)
   })
 
-  test("an unknown session is NotFound", async () => {
-    const reader: TerminalSessionReader = { list: async () => [], read: async () => undefined }
-    const exit = await run(reader, [], (s) => s.read(ID_A))
-    expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain("NotFound")
+  test("a session held by two accounts opens the newer copy, the one the list shows", async () => {
+    const reader: TerminalSessionReader = {
+      list: async () => [],
+      read: async (dir) => (dir === WORK ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")),
+      version: async () => "v1",
+    }
+    const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
+    expect(Exit.isSuccess(exit) && exit.value.session.title).toBe("newer")
   })
 
-  test("an id that is not a session id never reaches the reader", async () => {
+  test("an account that cannot be read leaves the other copy readable", async () => {
+    const reader: TerminalSessionReader = {
+      list: async () => [],
+      read: async (dir) => {
+        if (dir === CANONICAL) throw new Error("reader crashed")
+        return transcriptOf(ID_B, 1)
+      },
+      version: async () => "v1",
+    }
+    const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
+    expect(Exit.isSuccess(exit) && exit.value.session.id).toBe(ID_B)
+  })
+
+  test("an unchanged session file is not read again; a changed one is", async () => {
+    let reads = 0
+    let version = "v1"
+    const reader: TerminalSessionReader = {
+      list: async () => [],
+      read: async () => {
+        reads++
+        return transcriptOf(ID_A, reads)
+      },
+      version: async (dir) => (dir === CANONICAL ? version : undefined),
+    }
+    const exit = await run(reader, [], (s) =>
+      Effect.gen(function* () {
+        yield* s.read(ID_A)
+        const unchanged = yield* s.read(ID_A)
+        version = "v2"
+        const changed = yield* s.read(ID_A)
+        return [unchanged.session.lastModified, changed.session.lastModified]
+      }),
+    )
+    expect(Exit.isSuccess(exit) && exit.value).toEqual([1, 2])
+    expect(reads).toBe(2)
+  })
+
+  test("concurrent reads of one session share one read", async () => {
     let reads = 0
     const reader: TerminalSessionReader = {
       list: async () => [],
       read: async () => {
         reads++
-        return transcript
+        await new Promise((done) => setTimeout(done, 20))
+        return transcriptOf(ID_A, 1)
+      },
+      version: async (dir) => (dir === CANONICAL ? "v1" : undefined),
+    }
+    const exit = await run(reader, [], (s) =>
+      Effect.all([s.read(ID_A), s.read(ID_A), s.read(ID_A)], { concurrency: 3 }),
+    )
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(reads).toBe(1)
+  })
+
+  test("an unknown session is NotFound", async () => {
+    const reader: TerminalSessionReader = {
+      list: async () => [],
+      read: async () => undefined,
+      version: async () => undefined,
+    }
+    const exit = await run(reader, [], (s) => s.read(ID_A))
+    expect(notFoundId(exit)).toBe(ID_A)
+  })
+
+  test("an id that is not a session id never reaches the reader", async () => {
+    let calls = 0
+    const reader: TerminalSessionReader = {
+      list: async () => [],
+      read: async () => {
+        calls++
+        return transcriptOf(ID_A, 1)
+      },
+      version: async () => {
+        calls++
+        return "v1"
       },
     }
     const exit = await run(reader, [], (s) => s.read("--help"))
-    expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain("NotFound")
-    expect(reads).toBe(0)
+    expect(notFoundId(exit)).toBe("--help")
+    expect(calls).toBe(0)
   })
 })

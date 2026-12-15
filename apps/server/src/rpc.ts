@@ -492,9 +492,11 @@ export const RpcHandlersLive = OpenBotRpcs.toLayer(
         "ntfy.setSends": ({ sends }) => owner("ntfy.setSends", ntfy.setSends(sends)),
         "ntfy.setQuietAtComputer": ({ quiet }) => owner("ntfy.setQuietAtComputer", ntfy.setQuietAtComputer(quiet)),
 
-        // ---------------------------------------------------------------- usage
+        // ---------------------------------------------------------------- terminal sessions
         "terminalSessions.list": () => owner("terminalSessions.list", terminalSessions.list),
         "terminalSessions.read": ({ sessionId }) => owner("terminalSessions.read", terminalSessions.read(sessionId)),
+
+        // ---------------------------------------------------------------- usage
         "usage.byBot": ({ sinceMs }) => owner("usage.byBot", usage.byBot({ sinceMs })),
       }),
     )

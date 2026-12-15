@@ -6,9 +6,7 @@ const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g
 const HARNESS_ONLY_PREFIXES = ["<task-notification>"]
 const TOOL_SUMMARY_FIELDS = ["description", "command", "file_path", "path", "pattern", "url", "query", "prompt"]
 
-type Fields = Record<string, unknown>
-
-const isFields = (value: unknown): value is Fields =>
+const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const nonEmpty = (value: unknown): string | undefined =>
@@ -24,7 +22,7 @@ const timeOf = (value: unknown): number | undefined => {
 }
 
 export const toTerminalSession = (info: unknown): TerminalSession | undefined => {
-  if (!isFields(info)) return undefined
+  if (!isRecord(info)) return undefined
   const id = nonEmpty(info.sessionId)
   const lastModified = timeOf(info.lastModified)
   if (id === undefined || lastModified === undefined) return undefined
@@ -48,7 +46,7 @@ const ownerText = (raw: string): string | undefined => {
 }
 
 const toolSummary = (input: unknown): string => {
-  if (!isFields(input)) return ""
+  if (!isRecord(input)) return ""
   for (const field of TOOL_SUMMARY_FIELDS) {
     const value = nonEmpty(input[field])
     if (value !== undefined) return clip(value.split("\n")[0] ?? value, TOOL_SUMMARY_LIMIT)
@@ -62,7 +60,7 @@ const userItems = (key: string, content: unknown, at: number | undefined): Reado
       ? [content]
       : Array.isArray(content)
         ? content.flatMap((block) =>
-            isFields(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : [],
+            isRecord(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : [],
           )
         : []
   return texts.flatMap((raw, index) => {
@@ -77,7 +75,7 @@ const assistantItems = (key: string, content: unknown, at: number | undefined): 
   if (!Array.isArray(content)) return []
   const stamp = at !== undefined ? { at } : {}
   return content.flatMap((block, index): ReadonlyArray<TerminalItem> => {
-    if (!isFields(block)) return []
+    if (!isRecord(block)) return []
     const itemKey = `${key}:${index}`
     if (block.type === "text") {
       const text = nonEmpty(block.text)
@@ -95,8 +93,8 @@ const assistantItems = (key: string, content: unknown, at: number | undefined): 
 
 export const toTerminalItems = (messages: ReadonlyArray<unknown>): ReadonlyArray<TerminalItem> =>
   messages.flatMap((message, index): ReadonlyArray<TerminalItem> => {
-    if (!isFields(message) || nonEmpty(message.parent_tool_use_id) !== undefined) return []
-    const body = isFields(message.message) ? message.message : undefined
+    if (!isRecord(message) || nonEmpty(message.parent_tool_use_id) !== undefined) return []
+    const body = isRecord(message.message) ? message.message : undefined
     if (body === undefined) return []
     const key = nonEmpty(message.uuid) ?? `message-${index}`
     const at = timeOf(message.timestamp)

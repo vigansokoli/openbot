@@ -1,6 +1,7 @@
 import { ChevronLeft, SquareTerminal, X } from "lucide-react"
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react"
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
+import { Option } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import type { TerminalItem, TerminalSession } from "@openbot/contracts"
 import { formatTimestamp } from "@openbot/app-model"
@@ -13,14 +14,18 @@ const LIST_REFRESH_MS = 10_000
 const TRANSCRIPT_REFRESH_MS = 3_000
 const NEAR_BOTTOM_PX = 120
 
-function useRefreshEvery(refresh: () => void, ms: number): void {
+function useRefreshEvery(refresh: () => void, ms: number, busy: boolean): void {
   useEffect(() => {
+    if (busy) return
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") refresh()
     }, ms)
     return () => clearInterval(timer)
-  }, [refresh, ms])
+  }, [refresh, ms, busy])
 }
+
+const lastGood = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | undefined =>
+  Option.getOrUndefined(AsyncResult.value(result))
 
 const folderOf = (cwd: string | undefined): string | undefined => cwd?.replace(/^\/home\/[^/]+/, "~")
 
@@ -101,8 +106,8 @@ function SessionList({
 }): ReactNode {
   const phone = useLayoutMode() === "phone"
   const result = useAtomValue(terminalSessionsAtom)
-  useRefreshEvery(useAtomRefresh(terminalSessionsAtom), LIST_REFRESH_MS)
-  const sessions = AsyncResult.isSuccess(result) ? result.value : undefined
+  useRefreshEvery(useAtomRefresh(terminalSessionsAtom), LIST_REFRESH_MS, result.waiting)
+  const sessions = lastGood(result)
   return (
     <>
       <Header
@@ -162,16 +167,16 @@ function SessionTranscript({
 }): ReactNode {
   const atom = terminalTranscriptAtom(sessionId)
   const result = useAtomValue(atom)
-  useRefreshEvery(useAtomRefresh(atom), TRANSCRIPT_REFRESH_MS)
-  const transcript = AsyncResult.isSuccess(result) ? result.value : undefined
+  useRefreshEvery(useAtomRefresh(atom), TRANSCRIPT_REFRESH_MS, result.waiting)
+  const transcript = lastGood(result)
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
-  const count = transcript?.items.length ?? 0
+  const lastKey = transcript?.items.at(-1)?.key
 
   useLayoutEffect(() => {
     const el = scroller.current
-    if (el && pinned.current && count > 0) el.scrollTop = el.scrollHeight
-  }, [count])
+    if (el && pinned.current && lastKey !== undefined) el.scrollTop = el.scrollHeight
+  }, [lastKey])
 
   const folder = folderOf(transcript?.session.cwd)
   return (

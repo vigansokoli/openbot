@@ -1,20 +1,40 @@
 import { NotFound, TERMINAL_SESSIONS_LIMIT, type TerminalSession, type TerminalTranscript } from "@openbot/contracts"
-import { canonicalClaudeDir, listClaudeTerminalSessions, readClaudeTerminalSession } from "@openbot/harness-claude"
+import {
+  canonicalClaudeDir,
+  claudeTerminalSessionVersion,
+  listClaudeTerminalSessions,
+  readClaudeTerminalSession,
+} from "@openbot/harness-claude"
 import { Context, Effect, Layer } from "effect"
 import { resolve } from "node:path"
 import { HarnessProfiles } from "./profiles.ts"
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const CACHED_TRANSCRIPTS = 20
 
 export interface TerminalSessionReader {
   readonly list: (configDir: string) => Promise<ReadonlyArray<TerminalSession>>
   readonly read: (configDir: string, sessionId: string) => Promise<TerminalTranscript | undefined>
+  readonly version: (configDir: string, sessionId: string) => Promise<string | undefined>
 }
 
 const liveReader: TerminalSessionReader = {
   list: (configDir) => listClaudeTerminalSessions(configDir),
   read: (configDir, sessionId) => readClaudeTerminalSession(configDir, sessionId),
+  version: claudeTerminalSessionVersion,
 }
+
+interface HeldCopy {
+  readonly configDir: string
+  readonly version: string
+}
+
+const newest = (transcripts: ReadonlyArray<TerminalTranscript | undefined>): TerminalTranscript | undefined =>
+  transcripts.reduce<TerminalTranscript | undefined>(
+    (best, next) =>
+      next !== undefined && (best === undefined || best.session.lastModified < next.session.lastModified) ? next : best,
+    undefined,
+  )
 
 export interface TerminalSessionsShape {
   readonly list: Effect.Effect<ReadonlyArray<TerminalSession>>
@@ -47,15 +67,49 @@ export const TerminalSessionsLayer = (options?: {
           ),
         )
 
-      const readDir = (configDir: string, sessionId: string) =>
-        Effect.tryPromise(() => reader.read(configDir, sessionId)).pipe(
-          Effect.catch((error) =>
-            Effect.as(
-              Effect.logWarning(`Could not read terminal session ${sessionId} in ${configDir}`, error),
-              undefined,
-            ),
+      const readCopies = async (copies: ReadonlyArray<HeldCopy>, sessionId: string) => {
+        const failures: Array<{ readonly configDir: string; readonly error: unknown }> = []
+        const transcripts = await Promise.all(
+          copies.map(({ configDir }) =>
+            reader.read(configDir, sessionId).catch((error: unknown) => {
+              failures.push({ configDir, error })
+              return undefined
+            }),
           ),
         )
+        return { transcript: newest(transcripts), failures }
+      }
+
+      const inFlight = new Map<string, ReturnType<typeof readCopies>>()
+      const cached = new Map<string, { readonly key: string; readonly transcript: TerminalTranscript }>()
+
+      const readShared = (key: string, copies: ReadonlyArray<HeldCopy>, sessionId: string) => {
+        const running = inFlight.get(key)
+        if (running !== undefined) return running
+        const started = readCopies(copies, sessionId).finally(() => inFlight.delete(key))
+        inFlight.set(key, started)
+        return started
+      }
+
+      const remember = (sessionId: string, key: string, transcript: TerminalTranscript) => {
+        cached.delete(sessionId)
+        cached.set(sessionId, { key, transcript })
+        for (const oldest of cached.keys()) {
+          if (cached.size <= CACHED_TRANSCRIPTS) break
+          cached.delete(oldest)
+        }
+      }
+
+      const heldCopies = (dirs: ReadonlyArray<string>, sessionId: string) =>
+        Effect.promise(async () => {
+          const versions = await Promise.all(
+            dirs.map((configDir) => reader.version(configDir, sessionId).catch(() => undefined)),
+          )
+          return dirs.flatMap((configDir, i) => {
+            const version = versions[i]
+            return version === undefined ? [] : [{ configDir, version }]
+          })
+        })
 
       const list = Effect.gen(function* () {
         const dirs = yield* configDirs
@@ -72,11 +126,17 @@ export const TerminalSessionsLayer = (options?: {
         Effect.gen(function* () {
           const missing = new NotFound({ entity: "terminal session", id: sessionId })
           if (!SESSION_ID.test(sessionId)) return yield* Effect.fail(missing)
-          for (const configDir of yield* configDirs) {
-            const transcript = yield* readDir(configDir, sessionId)
-            if (transcript !== undefined) return transcript
-          }
-          return yield* Effect.fail(missing)
+          const copies = yield* heldCopies(yield* configDirs, sessionId)
+          if (copies.length === 0) return yield* Effect.fail(missing)
+          const key = `${sessionId}|${copies.map((c) => `${c.configDir}=${c.version}`).join("|")}`
+          const known = cached.get(sessionId)
+          if (known?.key === key) return known.transcript
+          const { transcript, failures } = yield* Effect.promise(() => readShared(key, copies, sessionId))
+          for (const { configDir, error } of failures)
+            yield* Effect.logWarning(`Could not read terminal session ${sessionId} in ${configDir}`, error)
+          if (transcript === undefined) return yield* Effect.fail(missing)
+          remember(sessionId, key, transcript)
+          return transcript
         })
 
       return { list, read }

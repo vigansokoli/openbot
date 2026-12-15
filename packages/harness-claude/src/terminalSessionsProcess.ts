@@ -7,6 +7,8 @@ import {
   type TerminalTranscript as TerminalTranscriptType,
 } from "@openbot/contracts"
 import { Schema } from "effect"
+import { readdir, stat } from "node:fs/promises"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { profileEnv } from "./profile.ts"
 
@@ -54,3 +56,16 @@ export const readClaudeTerminalSession = async (
   env: Env = process.env,
 ): Promise<TerminalTranscriptType | undefined> =>
   decodeTranscript(await runReader(configDir, ["read", sessionId, String(TERMINAL_TRANSCRIPT_LIMIT)], env)) ?? undefined
+
+export const claudeTerminalSessionVersion = async (
+  configDir: string,
+  sessionId: string,
+): Promise<string | undefined> => {
+  const projects = join(configDir, "projects")
+  const folders = await readdir(projects).catch(() => [])
+  for (const folder of folders) {
+    const file = await stat(join(projects, folder, `${sessionId}.jsonl`)).catch(() => undefined)
+    if (file?.isFile()) return `${file.mtimeMs}:${file.size}`
+  }
+  return undefined
+}
