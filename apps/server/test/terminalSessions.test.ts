@@ -110,14 +110,28 @@ describe("TerminalSessions.read", () => {
     expect(Exit.isSuccess(exit) && exit.value).toEqual(transcript)
   })
 
-  test("a session held by two accounts opens the newer copy, the one the list shows", async () => {
+  for (const newerIn of [CANONICAL, WORK])
+    test(`a session held by two accounts opens the newer copy, the one the list shows (newer in ${newerIn})`, async () => {
+      const reader: TerminalSessionReader = {
+        list: async () => [],
+        read: async (dir) => (dir === newerIn ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")),
+        version: async () => "v1",
+      }
+      const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
+      expect(Exit.isSuccess(exit) && exit.value.session.title).toBe("newer")
+    })
+
+  test("an account whose session file cannot be checked leaves the other copy readable", async () => {
     const reader: TerminalSessionReader = {
       list: async () => [],
-      read: async (dir) => (dir === WORK ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")),
-      version: async () => "v1",
+      read: async () => transcriptOf(ID_B, 1),
+      version: async (dir) => {
+        if (dir === CANONICAL) throw new Error("permission denied")
+        return "v1"
+      },
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
-    expect(Exit.isSuccess(exit) && exit.value.session.title).toBe("newer")
+    expect(Exit.isSuccess(exit) && exit.value.session.id).toBe(ID_B)
   })
 
   test("an account that cannot be read leaves the other copy readable", async () => {
@@ -155,6 +169,28 @@ describe("TerminalSessions.read", () => {
     )
     expect(Exit.isSuccess(exit) && exit.value).toEqual([1, 2])
     expect(reads).toBe(2)
+  })
+
+  test("a read where one account failed is not cached, so the next poll tries again", async () => {
+    let canonicalReads = 0
+    const reader: TerminalSessionReader = {
+      list: async () => [],
+      read: async (dir) => {
+        if (dir === WORK) return transcriptOf(ID_B, 100, "older")
+        canonicalReads++
+        if (canonicalReads === 1) throw new Error("reader crashed")
+        return transcriptOf(ID_B, 200, "newer")
+      },
+      version: async () => "v1",
+    }
+    const exit = await run(reader, [profile("work", WORK)], (s) =>
+      Effect.gen(function* () {
+        const first = yield* s.read(ID_B)
+        const second = yield* s.read(ID_B)
+        return [first.session.title, second.session.title]
+      }),
+    )
+    expect(Exit.isSuccess(exit) && exit.value).toEqual(["older", "newer"])
   })
 
   test("concurrent reads of one session share one read", async () => {

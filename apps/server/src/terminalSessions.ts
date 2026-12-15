@@ -86,12 +86,20 @@ export const TerminalSessionsLayer = (options?: {
       const readShared = (key: string, copies: ReadonlyArray<HeldCopy>, sessionId: string) => {
         const running = inFlight.get(key)
         if (running !== undefined) return running
-        const started = readCopies(copies, sessionId).finally(() => inFlight.delete(key))
+        const started = readCopies(copies, sessionId)
+          .then((result) => {
+            if (result.transcript !== undefined && result.failures.length === 0)
+              remember(sessionId, key, result.transcript)
+            return result
+          })
+          .finally(() => inFlight.delete(key))
         inFlight.set(key, started)
         return started
       }
 
       const remember = (sessionId: string, key: string, transcript: TerminalTranscript) => {
+        const known = cached.get(sessionId)
+        if (known !== undefined && known.transcript.session.lastModified > transcript.session.lastModified) return
         cached.delete(sessionId)
         cached.set(sessionId, { key, transcript })
         for (const oldest of cached.keys()) {
@@ -101,9 +109,19 @@ export const TerminalSessionsLayer = (options?: {
       }
 
       const heldCopies = (dirs: ReadonlyArray<string>, sessionId: string) =>
-        Effect.promise(async () => {
-          const versions = await Promise.all(
-            dirs.map((configDir) => reader.version(configDir, sessionId).catch(() => undefined)),
+        Effect.gen(function* () {
+          const versions = yield* Effect.forEach(
+            dirs,
+            (configDir) =>
+              Effect.tryPromise(() => reader.version(configDir, sessionId)).pipe(
+                Effect.catch((error) =>
+                  Effect.as(
+                    Effect.logWarning(`Could not check terminal session ${sessionId} in ${configDir}`, error),
+                    undefined,
+                  ),
+                ),
+              ),
+            { concurrency: "unbounded" },
           )
           return dirs.flatMap((configDir, i) => {
             const version = versions[i]
@@ -135,7 +153,6 @@ export const TerminalSessionsLayer = (options?: {
           for (const { configDir, error } of failures)
             yield* Effect.logWarning(`Could not read terminal session ${sessionId} in ${configDir}`, error)
           if (transcript === undefined) return yield* Effect.fail(missing)
-          remember(sessionId, key, transcript)
           return transcript
         })
 

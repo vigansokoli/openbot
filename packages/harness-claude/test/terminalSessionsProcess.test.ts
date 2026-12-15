@@ -69,9 +69,11 @@ describe("terminal sessions read through the SDK in a child process", () => {
     expect(await readClaudeTerminalSession(second, ID_B)).toBeDefined()
   })
 
-  test("the version changes when the session file grows", async () => {
+  test("the version stays while the file is unchanged, and changes when it grows", async () => {
     const before = await claudeTerminalSessionVersion(first, ID_A)
     expect(before).toBeDefined()
+    await readClaudeTerminalSession(first, ID_A)
+    expect(await claudeTerminalSessionVersion(first, ID_A)).toBe(before)
     expect(await claudeTerminalSessionVersion(first, ID_B)).toBeUndefined()
     writeFileSync(join(first, "projects", "-tmp-app", `${ID_A}.jsonl`), "\n", { flag: "a" })
     expect(await claudeTerminalSessionVersion(first, ID_A)).not.toBe(before)
