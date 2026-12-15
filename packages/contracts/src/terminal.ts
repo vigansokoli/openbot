@@ -28,3 +28,16 @@ export const TerminalTranscript = Schema.Struct({
   earlierOmitted: Schema.Number,
 })
 export type TerminalTranscript = typeof TerminalTranscript.Type
+
+export const HerdrTab = Schema.Struct({
+  sessionId: Schema.String,
+  label: Schema.String,
+  status: Schema.String,
+})
+export type HerdrTab = typeof HerdrTab.Type
+
+export const HerdrTabs = Schema.Struct({
+  running: Schema.Boolean,
+  tabs: Schema.Array(HerdrTab),
+})
+export type HerdrTabs = typeof HerdrTabs.Type

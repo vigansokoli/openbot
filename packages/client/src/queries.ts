@@ -138,3 +138,5 @@ export const terminalSessionsAtom = OpenBotClient.query("terminalSessions.list",
 export const terminalTranscriptAtom = Atom.family((sessionId: string) =>
   OpenBotClient.query("terminalSessions.read", { sessionId }),
 )
+
+export const herdrTabsAtom = OpenBotClient.query("terminalSessions.herdr", undefined)

@@ -6,15 +6,18 @@ import {
   InvalidInput,
   type OwnerProfileId,
   NotFound,
+  type HerdrTabs,
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotRepo, BotService, CurrentProfile, DataDir } from "@openbot/core"
+import { BotRepo, BotService, CurrentProfile, DataDir, Orchestrator } from "@openbot/core"
 import type { TerminalSessionModel } from "@openbot/harness-claude"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
+import { Herdr, type HerdrOpenInput } from "../src/herdr.ts"
 import { HarnessProfiles } from "../src/profiles.ts"
 import {
   continueTerminalSession,
+  openTerminalSessionInHerdr,
   type TerminalSessionReader,
   TerminalSessions,
   TerminalSessionsLayer,
@@ -288,6 +291,14 @@ describe("TerminalSessions.read", () => {
   })
 })
 
+const herdrCalls: Array<string | HerdrOpenInput> = []
+let herdrTabs: HerdrTabs = { running: false, tabs: [] }
+const herdrLayer = Layer.succeed(Herdr, {
+  tabs: Effect.sync(() => herdrTabs),
+  closeSession: (sessionId) => Effect.sync(() => void herdrCalls.push(`close ${sessionId}`)),
+  openSession: (input) => Effect.sync(() => void herdrCalls.push(input)),
+})
+
 describe("continuing a terminal session in OpenBot", () => {
   const created: Array<{ readonly input: BotCreateInput; readonly options: unknown }> = []
   let existing: ReadonlyArray<Bot> = []
@@ -337,15 +348,20 @@ describe("continuing a terminal session in OpenBot", () => {
     model: async () => lastReply,
   })
 
-  const continueWith = (reader: TerminalSessionReader, profiles: ReadonlyArray<HarnessProfile>) =>
+  const continueWith = (
+    reader: TerminalSessionReader,
+    profiles: ReadonlyArray<HarnessProfile>,
+    options?: { readonly closeHerdrTab?: boolean },
+  ) =>
     Effect.runPromiseExit(
-      continueTerminalSession(ID_A).pipe(
+      continueTerminalSession(ID_A, options).pipe(
         Effect.provide(
           Layer.mergeAll(
             TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
             profilesLayer(profiles),
             botsLayer,
             everyProfileBots,
+            herdrLayer,
           ),
         ),
         Effect.provideService(CurrentProfile, { id: "owner" as OwnerProfileId }),
@@ -431,6 +447,7 @@ describe("continuing a terminal session in OpenBot", () => {
             profilesLayer(profiles),
             linkingBots,
             everyProfileBots,
+            herdrLayer,
           ),
         ),
         Effect.provideService(CurrentProfile, { id: "owner" as OwnerProfileId }),
@@ -472,5 +489,142 @@ describe("continuing a terminal session in OpenBot", () => {
     created.length = 0
     await continueWith(readerHolding("/home/maya/src/app", "a".repeat(70)), [profile("work", WORK)])
     expect(created[0]?.input.name).toBe("a".repeat(64))
+  })
+
+  test("Continue with closeHerdrTab closes the herdr tab that holds the session, then creates the bot", async () => {
+    created.length = 0
+    herdrCalls.length = 0
+    const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", WORK)], {
+      closeHerdrTab: true,
+    })
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(herdrCalls).toEqual([`close ${ID_A}`])
+    expect(created).toHaveLength(1)
+  })
+
+  test("Continue without closeHerdrTab never touches herdr", async () => {
+    herdrCalls.length = 0
+    const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", WORK)])
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(herdrCalls).toEqual([])
+  })
+
+  test("a session that cannot be continued keeps its herdr tab open", async () => {
+    created.length = 0
+    herdrCalls.length = 0
+    const exit = await continueWith(readerHolding("/home/maya/src/app", "Fix it", CANONICAL), [profile("work", WORK)], {
+      closeHerdrTab: true,
+    })
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(herdrCalls).toEqual([])
+    expect(created).toEqual([])
+  })
+
+  test("a session that already has a bot closes its herdr tab when asked, and opens that bot", async () => {
+    herdrCalls.length = 0
+    const mine = { id: "bot_linked", ownerProfileId: "owner", terminalSession: { sessionId: ID_A } } as unknown as Bot
+    existing = [mine]
+    const exit = await continueWith(readerHolding("/home/maya/src/app"), [profile("work", WORK)], {
+      closeHerdrTab: true,
+    })
+    existing = []
+    expect(Exit.isSuccess(exit) ? exit.value : undefined).toBe(mine)
+    expect(herdrCalls).toEqual([`close ${ID_A}`])
+  })
+})
+
+describe("sending a terminal session back to herdr", () => {
+  let working = false
+  let linked: ReadonlyArray<Bot> = []
+  const orchestrator = Layer.succeed(Orchestrator, {
+    activeTurn: () => Effect.sync(() => (working ? Option.some({}) : Option.none())),
+  } as unknown as Orchestrator["Service"])
+  const repo = Layer.succeed(BotRepo, { list: Effect.sync(() => linked) } as unknown as BotRepo["Service"])
+
+  const holder = (holderDir: string, withFolder = true): TerminalSessionReader => ({
+    list: async () => [],
+    read: async (_dir, id) => ({
+      session: { ...session(id, 1, "Fix the flaky upload test"), ...(withFolder ? { cwd: "/home/maya/src/app" } : {}) },
+      items: [],
+      earlierOmitted: 0,
+    }),
+    version: async (dir) => (dir === holderDir ? "v1" : undefined),
+    model: async () => ({}),
+  })
+
+  const openWith = (reader: TerminalSessionReader) => {
+    herdrCalls.length = 0
+    const profiles = [profile("work", WORK)]
+    return Effect.runPromiseExit(
+      openTerminalSessionInHerdr(ID_A).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
+            herdrLayer,
+            orchestrator,
+            repo,
+          ),
+        ),
+      ),
+    )
+  }
+
+  const failureOf = (exit: Exit.Exit<unknown, unknown>) =>
+    Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+
+  test("opens a herdr tab in the session's folder that resumes it, under the session's title", async () => {
+    herdrTabs = { running: true, tabs: [{ sessionId: ID_B, label: "other", status: "idle" }] }
+    const exit = await openWith(holder(CANONICAL))
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(herdrCalls).toEqual([
+      { sessionId: ID_A, cwd: "/home/maya/src/app", label: "Fix the flaky upload test", env: {} },
+    ])
+  })
+
+  test("a session of another Claude account resumes with that account's config folder", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    const exit = await openWith(holder(WORK))
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(herdrCalls).toEqual([
+      {
+        sessionId: ID_A,
+        cwd: "/home/maya/src/app",
+        label: "Fix the flaky upload test",
+        env: { CLAUDE_CONFIG_DIR: WORK },
+      },
+    ])
+  })
+
+  test("without herdr nothing opens", async () => {
+    herdrTabs = { running: false, tabs: [] }
+    const exit = await openWith(holder(CANONICAL))
+    expect(failureOf(exit)).toMatchObject({ _tag: "Unavailable" })
+    expect(herdrCalls).toEqual([])
+  })
+
+  test("a session already open in herdr is not opened twice", async () => {
+    herdrTabs = { running: true, tabs: [{ sessionId: ID_A, label: "pr check", status: "idle" }] }
+    const exit = await openWith(holder(CANONICAL))
+    expect(failureOf(exit)).toMatchObject({ _tag: "Conflict" })
+    expect(herdrCalls).toEqual([])
+  })
+
+  test("a session whose bot is in a turn is not opened, so two Claude processes never write it at once", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    linked = [{ id: "bot_linked", name: "Upload fixer", terminalSession: { sessionId: ID_A } } as unknown as Bot]
+    working = true
+    const busy = await openWith(holder(CANONICAL))
+    working = false
+    const idle = await openWith(holder(CANONICAL))
+    linked = []
+    expect(failureOf(busy)).toMatchObject({ _tag: "Conflict" })
+    expect(Exit.isSuccess(idle)).toBe(true)
+  })
+
+  test("a session without a folder is refused", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    const exit = await openWith(holder(CANONICAL, false))
+    expect(failureOf(exit)).toBeInstanceOf(InvalidInput)
+    expect(herdrCalls).toEqual([])
   })
 })

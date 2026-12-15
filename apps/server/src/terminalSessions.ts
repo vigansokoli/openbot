@@ -2,11 +2,20 @@ import {
   Conflict,
   InvalidInput,
   NotFound,
+  Unavailable,
   TERMINAL_SESSIONS_LIMIT,
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotRepo, BotService, CurrentProfile, DataDir, isInsideWorkspace, MAX_BOT_NAME_LENGTH } from "@openbot/core"
+import {
+  BotRepo,
+  BotService,
+  CurrentProfile,
+  DataDir,
+  isInsideWorkspace,
+  MAX_BOT_NAME_LENGTH,
+  Orchestrator,
+} from "@openbot/core"
 import {
   canonicalClaudeDir,
   claudeTerminalSessionModel,
@@ -15,8 +24,9 @@ import {
   readClaudeTerminalSession,
   type TerminalSessionModel,
 } from "@openbot/harness-claude"
-import { Context, Effect, Layer, Semaphore } from "effect"
+import { Context, Effect, Layer, Option, Semaphore } from "effect"
 import { resolve } from "node:path"
+import { Herdr } from "./herdr.ts"
 import { HarnessProfiles } from "./profiles.ts"
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -61,7 +71,8 @@ export interface TerminalSessionsShape {
   readonly read: (sessionId: string) => Effect.Effect<TerminalTranscript, NotFound>
   readonly locate: (sessionId: string) => Effect.Effect<HeldTranscript, NotFound>
   readonly modelOf: (configDir: string, sessionId: string) => Effect.Effect<TerminalSessionModel>
-  readonly oneContinueAtATime: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  readonly oneMoveAtATime: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  readonly claudeEnv: (configDir: string) => Readonly<Record<string, string>>
 }
 
 export class TerminalSessions extends Context.Service<TerminalSessions, TerminalSessionsShape>()(
@@ -196,25 +207,44 @@ export const TerminalSessionsLayer = (options?: {
           ),
         )
 
-      const continueLock = yield* Semaphore.make(1)
+      const moveLock = yield* Semaphore.make(1)
 
-      return { list, read, locate, modelOf, oneContinueAtATime: continueLock.withPermit }
+      const claudeEnv = (configDir: string): Readonly<Record<string, string>> =>
+        configDir === canonical ? {} : { CLAUDE_CONFIG_DIR: configDir }
+
+      return { list, read, locate, modelOf, oneMoveAtATime: moveLock.withPermit, claudeEnv }
     }),
   )
 
-export const continueTerminalSession = (sessionId: string) =>
+export const continueTerminalSession = (sessionId: string, options?: { readonly closeHerdrTab?: boolean }) =>
   Effect.flatMap(TerminalSessions, (terminalSessions) =>
-    terminalSessions.oneContinueAtATime(linkTerminalSession(terminalSessions, sessionId)),
+    terminalSessions.oneMoveAtATime(
+      linkTerminalSession(
+        terminalSessions,
+        sessionId,
+        options?.closeHerdrTab === true ? Effect.flatMap(Herdr, (herdr) => herdr.closeSession(sessionId)) : Effect.void,
+      ),
+    ),
   )
 
-const linkTerminalSession = (terminalSessions: TerminalSessionsShape, sessionId: string) =>
+const linkedBotOf = (sessionId: string) =>
+  Effect.map(Effect.orDie(Effect.flatMap(BotRepo, (repo) => repo.list)), (bots) =>
+    bots.find((bot) => bot.terminalSession?.sessionId === sessionId),
+  )
+
+const linkTerminalSession = <R>(
+  terminalSessions: TerminalSessionsShape,
+  sessionId: string,
+  freeTheSession: Effect.Effect<void, Unavailable, R>,
+) =>
   Effect.gen(function* () {
     const profiles = yield* HarnessProfiles
     const bots = yield* BotService
-    const linked = (yield* Effect.orDie((yield* BotRepo).list)).find(
-      (bot) => bot.terminalSession?.sessionId === sessionId,
-    )
-    if (linked !== undefined && linked.ownerProfileId === (yield* CurrentProfile).id) return linked
+    const linked = yield* linkedBotOf(sessionId)
+    if (linked !== undefined && linked.ownerProfileId === (yield* CurrentProfile).id) {
+      yield* freeTheSession
+      return linked
+    }
     if (linked !== undefined)
       return yield* new Conflict({ reason: "A Bot in another OpenBot profile already continues this session." })
     const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
@@ -230,6 +260,7 @@ const linkTerminalSession = (terminalSessions: TerminalSessionsShape, sessionId:
         message: `This session belongs to the Claude account in ${configDir}. Add that account in Settings › Accounts first.`,
       })
     const lastReply = yield* terminalSessions.modelOf(configDir, sessionId)
+    yield* freeTheSession
     return yield* bots.create(
       {
         name: title.slice(0, MAX_BOT_NAME_LENGTH).trim(),
@@ -239,3 +270,25 @@ const linkTerminalSession = (terminalSessions: TerminalSessionsShape, sessionId:
       { introduce: false, terminalSession: { sessionId, cwd } },
     )
   })
+
+export const openTerminalSessionInHerdr = (sessionId: string) =>
+  Effect.flatMap(TerminalSessions, (terminalSessions) =>
+    terminalSessions.oneMoveAtATime(
+      Effect.gen(function* () {
+        const herdr = yield* Herdr
+        const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
+        const { cwd, title } = transcript.session
+        if (cwd === undefined) return yield* new InvalidInput({ message: "This session has no folder to open in." })
+        const { running, tabs } = yield* herdr.tabs
+        if (!running) return yield* new Unavailable({ message: "herdr is not running on this computer." })
+        if (tabs.some((tab) => tab.sessionId === sessionId))
+          return yield* new Conflict({ reason: "This session is already open in herdr." })
+        const linked = yield* linkedBotOf(sessionId)
+        if (linked !== undefined && Option.isSome(yield* (yield* Orchestrator).activeTurn(linked.id)))
+          return yield* new Conflict({
+            reason: `${linked.name} is working in this session. Try again when it is done.`,
+          })
+        yield* herdr.openSession({ sessionId, cwd, label: title, env: terminalSessions.claudeEnv(configDir) })
+      }),
+    ),
+  )

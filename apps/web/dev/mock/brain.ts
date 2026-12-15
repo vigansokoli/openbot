@@ -165,6 +165,7 @@ const STT_DOWNLOAD_STEP_BYTES = 200 * 1024 * 1024
 
 export class MockBrain {
   readonly roster = new RosterReplica()
+  private herdrHoldsTerminalSession = true
   readonly convs = new Map<string, ConversationReplica>()
   readonly revisions = new Map<string, number>()
   readonly running = new Map<string, Running>()
@@ -2372,11 +2373,25 @@ export class MockBrain {
         })(),
       "rules.delete": ({ ruleId }) => sync(() => void this.rules.delete(ruleId))(),
       "usage.byBot": () => Effect.succeed([...this.usage.values()]),
-      "terminalSessions.continue": ({ sessionId }) =>
+      "terminalSessions.continue": ({ sessionId, closeHerdrTab }) =>
         sessionId === MOCK_TERMINAL_SESSION.id
-          ? sync(() => this.createBot({ name: MOCK_TERMINAL_SESSION.title, harness: { kind: "claude" } }))()
+          ? sync(() => {
+              if (closeHerdrTab === true) this.herdrHoldsTerminalSession = false
+              return this.createBot({ name: MOCK_TERMINAL_SESSION.title, harness: { kind: "claude" } })
+            })()
           : Effect.fail(new NotFound({ entity: "terminal session", id: sessionId })),
       "terminalSessions.list": () => Effect.succeed([MOCK_TERMINAL_SESSION]),
+      "terminalSessions.herdr": () =>
+        Effect.sync(() => ({
+          running: true,
+          tabs: this.herdrHoldsTerminalSession
+            ? [{ sessionId: MOCK_TERMINAL_SESSION.id, label: "upload test", status: "working" }]
+            : [],
+        })),
+      "terminalSessions.openInHerdr": () =>
+        this.herdrHoldsTerminalSession
+          ? Effect.fail(new Conflict({ reason: "This session is already open in herdr." }))
+          : sync(() => void (this.herdrHoldsTerminalSession = true))(),
       "terminalSessions.read": ({ sessionId }) =>
         sessionId === MOCK_TERMINAL_SESSION.id
           ? Effect.succeed({ session: MOCK_TERMINAL_SESSION, items: MOCK_TERMINAL_ITEMS, earlierOmitted: 0 })
