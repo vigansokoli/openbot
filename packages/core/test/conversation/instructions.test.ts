@@ -160,7 +160,7 @@ describe("InstructionRenderer: groups", () => {
   })
 
   test("a bot linked to a terminal session gets no team roster: other bots' names and labels stay out of its prompt", async () => {
-    const text = await runTest(
+    const { text, bobSees } = await runTest(
       Effect.gen(function* () {
         const linked = yield* (yield* BotService).create(
           { name: "Upload fix", harness: { kind: "fake" }, clientNonce: "linked" },
@@ -179,11 +179,15 @@ describe("InstructionRenderer: groups", () => {
           memberBotIds: [linked.id, bob.id],
           leadBotId: bob.id,
         })
-        return (yield* (yield* InstructionRenderer).render({ bot: linked, placement: placement(["bot"]) })).turnContext
-          .text
+        const renderer = yield* InstructionRenderer
+        return {
+          text: (yield* renderer.render({ bot: linked, placement: placement(["bot"]) })).turnContext.text,
+          bobSees: (yield* renderer.render({ bot: bob, placement: placement(["bot"]) })).turnContext.text,
+        }
       }),
       appLayer(),
     )
+    expect(bobSees).not.toContain("Upload fix")
     expect(text).not.toContain("Bob")
     expect(text).not.toContain("setup.sh")
     expect(text).not.toContain("launch")

@@ -9,7 +9,7 @@ import {
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotService, CurrentProfile } from "@openbot/core"
+import { BotService, CurrentProfile, DataDir } from "@openbot/core"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { HarnessProfiles } from "../src/profiles.ts"
 import {
@@ -312,8 +312,18 @@ describe("continuing a terminal session in OpenBot", () => {
           ),
         ),
         Effect.provideService(CurrentProfile, { id: "owner" as OwnerProfileId }),
+        Effect.provideService(DataDir, { root: "/home/maya/.local/share/openbot" } as DataDir["Service"]),
       ),
     )
+
+  test("refuses a session that ran inside OpenBot's data folder, because a bot started it", async () => {
+    created.length = 0
+    const exit = await continueWith(readerHolding("/home/maya/.local/share/openbot/bots/bot_b/workspace"), [
+      profile("work", `${WORK}/`),
+    ])
+    expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain("OpenBot's data folder")
+    expect(created).toEqual([])
+  })
 
   test("creates a quiet bot on the account that holds the session, linked to its id and folder", async () => {
     created.length = 0

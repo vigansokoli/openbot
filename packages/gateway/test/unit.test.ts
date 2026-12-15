@@ -398,6 +398,32 @@ describe("bot tools", () => {
     expect(updates).toEqual([BOT])
   })
 
+  test("other bots cannot move a linked bot, change its skills or see it in list_bots", async () => {
+    const linked = {
+      ...makeBot({ id: "bot_upload" as BotId, name: "Upload fix" }),
+      terminalSession: { sessionId: "3f2b7c1e-8a4d-4e2f-9b6a-1c0d5e7f9a21", cwd: "/home/maya/src/app" },
+    }
+    const layer = Layer.mergeAll(
+      Layer.mock(BotService, {
+        resolve: () => Effect.succeed(linked),
+        list: Effect.succeed([makeBot({ id: BOT, name: "Alpha" }), linked]),
+      }),
+      Layer.mock(SkillService, {
+        get: () => Effect.succeed({ name: "triage" as SkillName, description: "d", body: "b", updatedAt: 0 }),
+      }),
+    )
+    const refused = await Promise.all(
+      [
+        callTool("move_bot_to_section", { bot: "Upload fix", section: "none" }, layer),
+        callTool("enable_skill", { name: "triage", bot: "Upload fix" }, layer),
+        callTool("disable_skill", { name: "triage", bot: "Upload fix" }, layer),
+        callTool("install_skill", { id: "acme/skills/triage", bots: ["Upload fix"] }, layer),
+      ].map(async (result) => textOf(await result)),
+    )
+    for (const text of refused) expect(text).toStartWith("ERROR: @Upload fix continues the owner's terminal session")
+    expect(textOf(await callTool("list_bots", {}, layer))).not.toContain("Upload fix")
+  })
+
   test("enable_skill asks the owner (skills surface) before giving a skill; disable_skill drops your own freely", async () => {
     const skill = { name: "triage" as SkillName, description: "Use when triaging bugs.", body: "b", updatedAt: 0 }
     const asked: Array<HarnessApprovalRequest> = []

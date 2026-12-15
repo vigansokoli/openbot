@@ -119,7 +119,7 @@ export const renderProjectFolders = (folders: ReadonlyArray<string>): string => 
 }
 
 export const renderTeam = (bot: Bot, team: ReadonlyArray<Bot>): string => {
-  const others = team.filter((b) => b.id !== bot.id)
+  const others = team.filter((b) => b.id !== bot.id && b.terminalSession === undefined)
   if (others.length === 0) return "You are the only Bot on the team right now."
   return others
     .map(
@@ -131,7 +131,7 @@ export const renderTeam = (bot: Bot, team: ReadonlyArray<Bot>): string => {
 
 /** One line per group chat the bot is in: title, id (for `post_to_group`) and the other members. */
 export const renderGroups = (bot: Bot, groups: ReadonlyArray<Conversation>, team: ReadonlyArray<Bot>): string => {
-  const name = (id: BotId) => team.find((b) => b.id === id)?.name
+  const name = (id: BotId) => team.find((b) => b.id === id && b.terminalSession === undefined)?.name
   return groups
     .flatMap((group) => {
       if (group.kind !== "group") return []

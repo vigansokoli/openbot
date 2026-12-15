@@ -76,6 +76,9 @@ describe("GroupRouter (pure)", () => {
     expect(
       routeBotMessage({ group, members: [linkedAda, bob, cy], text: "@everyone done", senderBotId: ada.id }),
     ).toEqual([])
+    expect(
+      routeBotMessage({ group, members: [linkedAda, bob, cy], text: "@Ada and @everyone, done", senderBotId: bob.id }),
+    ).toEqual([cy.id])
     expect(routeBotMessage({ group, members, text: "done", senderBotId: ada.id })).toEqual([])
   })
 })

@@ -5,7 +5,7 @@ import {
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotService, MAX_BOT_NAME_LENGTH } from "@openbot/core"
+import { BotService, DataDir, isInsideWorkspace, MAX_BOT_NAME_LENGTH } from "@openbot/core"
 import {
   canonicalClaudeDir,
   claudeTerminalSessionVersion,
@@ -196,6 +196,8 @@ export const continueTerminalSession = (sessionId: string) =>
     const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
     const { cwd, title } = transcript.session
     if (cwd === undefined) return yield* new InvalidInput({ message: "This session has no folder to continue in." })
+    if (isInsideWorkspace((yield* DataDir).root, cwd))
+      return yield* new InvalidInput({ message: "This session ran inside OpenBot's data folder, so a Bot started it." })
     const account = (yield* profiles.list("claude")).find(
       (profile) => profile.configDir !== undefined && resolve(profile.configDir) === configDir,
     )

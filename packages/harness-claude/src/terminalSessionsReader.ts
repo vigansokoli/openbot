@@ -12,9 +12,12 @@ const list = async () => {
   })
 }
 
+const startedInATerminal = async (sessionId: string, cwd: string) =>
+  (await listSessions({ dir: cwd, includeProgrammatic: false })).some((info) => info.sessionId === sessionId)
+
 const read = async (sessionId: string) => {
   const session = toTerminalSession(await getSessionInfo(sessionId))
-  if (session === undefined) return null
+  if (session?.cwd === undefined || !(await startedInATerminal(sessionId, session.cwd))) return null
   const items = toTerminalItems(await getSessionMessages(sessionId))
   const kept = items.slice(-limit)
   return { session, items: kept, earlierOmitted: items.length - kept.length }

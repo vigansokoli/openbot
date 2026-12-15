@@ -15,6 +15,8 @@
  * the answer arrives later as a new message.
  */
 import {
+  type Bot,
+  type BotId,
   type ConversationId,
   type EntryId,
   MemoryFactId,
@@ -211,7 +213,9 @@ const listBots = defineTool({
   idempotent: false,
   handler: (_args, ctx) =>
     Effect.gen(function* () {
-      const bots = yield* (yield* BotService).list
+      const bots = (yield* (yield* BotService).list).filter(
+        (bot) => bot.terminalSession === undefined || bot.id === ctx.claims.botId,
+      )
       return linesResult(
         bots.map((bot) =>
           [
@@ -398,12 +402,7 @@ const updateBot = defineTool({
     Effect.gen(function* () {
       const bots = yield* BotService
       const target = yield* bots.resolve(args.bot)
-      if (target.terminalSession !== undefined && target.id !== ctx.claims.botId)
-        return yield* Effect.fail(
-          new ToolRefusal({
-            message: `@${target.name} continues the owner's terminal session; only the owner can change it.`,
-          }),
-        )
+      yield* onlyOwnerChangesLinked(target, ctx.claims.botId)
       if (
         args.name === undefined &&
         args.label === undefined &&
@@ -545,10 +544,11 @@ const moveBotToSection = defineTool({
     section: p.text('Section name or id; created when missing. "none" = unassigned.'),
   }),
   annotations: { title: "Move a bot to a section", destructiveHint: false, openWorldHint: false },
-  handler: (args) =>
+  handler: (args, ctx) =>
     Effect.gen(function* () {
       const service = yield* BotService
       const bot = yield* service.resolve(args.bot)
+      yield* onlyOwnerChangesLinked(bot, ctx.claims.botId)
       if (UNASSIGNED.has(args.section.trim().toLowerCase())) {
         yield* service.update(bot.id, { sectionId: null, pinned: false })
         return textResult(`@${bot.name} is now unassigned.`)
@@ -1018,6 +1018,15 @@ const listSkills = defineTool({
     }),
 })
 
+const onlyOwnerChangesLinked = (target: Bot, callerBotId: BotId) =>
+  target.terminalSession !== undefined && target.id !== callerBotId
+    ? Effect.fail(
+        new ToolRefusal({
+          message: `@${target.name} continues the owner's terminal session; only the owner can change it.`,
+        }),
+      )
+    : Effect.void
+
 /** How much of a skill's instructions `enable_skill` returns (results stay under ~10 KB, D1.6). */
 const SKILL_RESULT_BYTES = 8 * 1024
 
@@ -1037,6 +1046,7 @@ const skillTarget = (ctx: ToolCallContext, name: string, bot: string | undefined
       bot === undefined || bot.trim() === ""
         ? yield* bots.get(ctx.tool.claims.botId).pipe(Effect.orDie)
         : yield* bots.resolve(bot)
+    yield* onlyOwnerChangesLinked(target, ctx.tool.claims.botId)
     return { skill, target, self: target.id === ctx.tool.claims.botId }
   })
 
@@ -1198,6 +1208,9 @@ const installSkill = defineTool({
         args.bots === undefined || args.bots.length === 0
           ? [yield* bots.get(ctx.tool.claims.botId).pipe(Effect.orDie)]
           : yield* Effect.forEach(args.bots, (ref) => bots.resolve(ref))
+      yield* Effect.forEach(targets, (target) => onlyOwnerChangesLinked(target, ctx.tool.claims.botId), {
+        discard: true,
+      })
       const preview = yield* skills.preview(args.id).pipe(Effect.mapError(installFailed))
       const linkedHolder = (yield* bots.list).find(
         (bot) =>
