@@ -166,17 +166,18 @@ const isRunning = async (pid: number, procStart: unknown): Promise<boolean> => {
 
 const MAX_MARKER_BYTES = 65_536
 
-const runningHolders = async (
+type SessionMarker = Readonly<Record<string, unknown>> & { readonly pid: number }
+
+const runningMarkers = async (
   configDir: string,
-  sessionId: string,
-  ownPids: ReadonlySet<number> = new Set(),
-): Promise<Array<Record<string, unknown>>> => {
+  wanted: (marker: SessionMarker) => boolean,
+): Promise<Array<SessionMarker>> => {
   const markers = join(configDir, "sessions")
   const names = await readdir(markers).catch((error: unknown) => {
     if (isAbsent(error)) return []
     throw error
   })
-  const holders: Array<Record<string, unknown>> = []
+  const running: Array<SessionMarker> = []
   for (const name of names) {
     if (!name.endsWith(".json")) continue
     const path = join(markers, name)
@@ -186,18 +187,33 @@ const runningHolders = async (
       .then((text) => JSON.parse(text))
       .catch(() => undefined)
     if (typeof marker !== "object" || marker === null) continue
-    const { sessionId: markedSession, pid, procStart } = marker as Record<string, unknown>
-    if (markedSession !== sessionId || typeof pid !== "number" || ownPids.has(pid)) continue
-    if (await isRunning(pid, procStart)) holders.push(marker as Record<string, unknown>)
+    const fields = marker as Record<string, unknown>
+    if (typeof fields.pid !== "number") continue
+    const withPid = fields as SessionMarker
+    if (wanted(withPid) && (await isRunning(withPid.pid, withPid.procStart))) running.push(withPid)
   }
-  return holders
+  return running
 }
+
+const runningHolders = (configDir: string, sessionId: string, ownPids: ReadonlySet<number> = new Set()) =>
+  runningMarkers(configDir, (marker) => marker.sessionId === sessionId && !ownPids.has(marker.pid))
 
 export const claudeSessionOpenInTerminal = async (
   configDir: string,
   sessionId: string,
   ownPids: ReadonlySet<number> = new Set(),
 ): Promise<boolean> => (await runningHolders(configDir, sessionId, ownPids)).length > 0
+
+export const openClaudeSessionIds = async (
+  configDir: string,
+  ownPids: ReadonlySet<number>,
+): Promise<ReadonlySet<string>> => {
+  const held = await runningMarkers(
+    configDir,
+    (marker) => typeof marker.sessionId === "string" && !ownPids.has(marker.pid),
+  )
+  return new Set(held.map((marker) => String(marker.sessionId)))
+}
 
 export const claudeSessionOpenInCli = async (configDir: string, sessionId: string): Promise<boolean> =>
   (await runningHolders(configDir, sessionId)).some(

@@ -21,11 +21,13 @@ import {
   claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
   listClaudeTerminalSessions,
+  openClaudeSessionIds,
   readClaudeTerminalSession,
 } from "../src/terminalSessionsProcess.ts"
 
 const ID_A = "44444444-4444-4444-8444-444444444444"
 const ID_B = "55555555-5555-4555-8555-555555555555"
+const ID_C = "66666666-6666-4666-8666-666666666666"
 const roots: string[] = []
 
 const configDirWith = (sessionId: string, question: string): string => {
@@ -302,6 +304,24 @@ describe("a session open in a terminal", () => {
       expect(await claudeSessionOpenInTerminal(both, ID_A, new Set([process.pid]))).toBe(true)
       expect(await claudeSessionOpenInTerminal(both, ID_A, new Set([other.pid]))).toBe(true)
       expect(await claudeSessionOpenInTerminal(both, ID_A, new Set([process.pid, other.pid]))).toBe(false)
+    } finally {
+      other.kill()
+    }
+  })
+
+  test("the open sessions are those a live Claude holds, without OpenBot's own Claude processes", async () => {
+    const other = Bun.spawn(["sleep", "30"])
+    try {
+      const markers = withMarker({ pid: process.pid, sessionId: ID_A, entrypoint: "cli" })
+      const write = (name: string, marker: Record<string, unknown>) =>
+        writeFileSync(join(markers, "sessions", `${name}.json`), JSON.stringify(marker))
+      write(String(other.pid), { pid: other.pid, sessionId: ID_B, entrypoint: "sdk-ts" })
+      write("exited", { pid: 2 ** 22 + 1, procStart: 1, sessionId: ID_C })
+      write("no-session", { pid: process.pid })
+      write("text-pid", { pid: String(process.pid), sessionId: ID_C })
+      expect([...(await openClaudeSessionIds(markers, new Set()))].sort()).toEqual([ID_A, ID_B].sort())
+      expect([...(await openClaudeSessionIds(markers, new Set([other.pid])))]).toEqual([ID_A])
+      expect([...(await openClaudeSessionIds(join(markers, "missing"), new Set()))]).toEqual([])
     } finally {
       other.kill()
     }

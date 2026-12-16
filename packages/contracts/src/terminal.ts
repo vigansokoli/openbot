@@ -10,6 +10,7 @@ export const TerminalSession = Schema.Struct({
   gitBranch: Schema.optionalKey(Schema.String),
   lastModified: Schema.Number,
   createdAt: Schema.optionalKey(Schema.Number),
+  openInTerminal: Schema.optionalKey(Schema.Boolean),
 })
 export type TerminalSession = typeof TerminalSession.Type
 

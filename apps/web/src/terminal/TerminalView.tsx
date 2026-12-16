@@ -36,6 +36,9 @@ const herdrTabsOf = (herdr: HerdrTabs | undefined, sessionId: string): ReadonlyA
 const herdrLine = (tabs: ReadonlyArray<HerdrTab>): string =>
   `Open in herdr: ${tabs.map((tab) => `${tab.label} (${tab.status})`).join(", ")}`
 
+export const openLineOf = (session: TerminalSession, tabs: ReadonlyArray<HerdrTab>): string | undefined =>
+  tabs.length > 0 ? herdrLine(tabs) : session.openInTerminal ? "Open in a terminal" : undefined
+
 const tabNames = (tabs: ReadonlyArray<HerdrTab>): string =>
   `${tabs.length === 1 ? "tab" : "tabs"} ${tabs.map((tab) => `"${tab.label}"`).join(", ")}`
 
@@ -97,6 +100,7 @@ function SessionRow({
   readonly onOpen: () => void
 }): ReactNode {
   const folder = folderOf(session.cwd)
+  const openLine = openLineOf(session, herdrTabs)
   return (
     <button
       type="button"
@@ -114,9 +118,9 @@ function SessionRow({
           {session.gitBranch && session.gitBranch !== "HEAD" ? ` · ${session.gitBranch}` : ""}
         </span>
       )}
-      {herdrTabs.length > 0 && (
-        <span className="truncate text-xs text-fg-secondary" data-testid="terminal-herdr-tab">
-          {herdrLine(herdrTabs)}
+      {openLine && (
+        <span className="truncate text-xs text-fg-secondary" data-testid="terminal-open-line">
+          {openLine}
         </span>
       )}
     </button>

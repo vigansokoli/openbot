@@ -7,7 +7,15 @@ import {
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotRepo, BotService, CurrentProfile, DataDir, isInsideWorkspace, MAX_BOT_NAME_LENGTH } from "@openbot/core"
+import {
+  BotRepo,
+  BotService,
+  CurrentProfile,
+  DataDir,
+  isInsideWorkspace,
+  MAX_BOT_NAME_LENGTH,
+  ProcessLedger,
+} from "@openbot/core"
 import {
   canonicalClaudeDir,
   claudeSessionOpenInCli,
@@ -15,6 +23,7 @@ import {
   claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
   listClaudeTerminalSessions,
+  openClaudeSessionIds,
   readClaudeTerminalSession,
   type TerminalSessionModel,
 } from "@openbot/harness-claude"
@@ -42,6 +51,7 @@ export interface TerminalSessionReader {
   readonly model: (configDir: string, sessionId: string) => Promise<TerminalSessionModel>
   readonly openInTerminal: (configDir: string, sessionId: string) => Promise<boolean>
   readonly openInCli: (configDir: string, sessionId: string) => Promise<boolean>
+  readonly openSessions: (configDir: string, ownPids: ReadonlySet<number>) => Promise<ReadonlySet<string>>
   readonly isFolder: (path: string) => Promise<boolean>
 }
 
@@ -52,6 +62,7 @@ const liveReader: TerminalSessionReader = {
   model: claudeTerminalSessionModel,
   openInTerminal: claudeSessionOpenInTerminal,
   openInCli: claudeSessionOpenInCli,
+  openSessions: openClaudeSessionIds,
   isFolder: (path) =>
     stat(path).then(
       (found) => found.isDirectory(),
@@ -99,11 +110,12 @@ export const TerminalSessionsLayer = (options?: {
   readonly reader?: TerminalSessionReader
   readonly home?: string
   readonly cliStartWaitMs?: number
-}): Layer.Layer<TerminalSessions, never, HarnessProfiles> =>
+}): Layer.Layer<TerminalSessions, never, HarnessProfiles | ProcessLedger> =>
   Layer.effect(
     TerminalSessions,
     Effect.gen(function* () {
       const profiles = yield* HarnessProfiles
+      const ledger = yield* ProcessLedger
       const reader = options?.reader ?? liveReader
       const canonical = canonicalClaudeDir(options?.home)
 
@@ -115,6 +127,31 @@ export const TerminalSessionsLayer = (options?: {
         Effect.tryPromise(() => reader.list(configDir)).pipe(
           Effect.catch((error) =>
             Effect.as(Effect.logWarning(`Could not list the terminal sessions in ${configDir}`, error), []),
+          ),
+        )
+
+      const openIn = (configDir: string, ownPids: ReadonlySet<number>) =>
+        Effect.tryPromise(() => reader.openSessions(configDir, ownPids)).pipe(
+          Effect.catch((error) =>
+            Effect.as(
+              Effect.logWarning(`Could not check which terminal sessions are open in ${configDir}`, error),
+              new Set<string>(),
+            ),
+          ),
+        )
+
+      const openSessionIds = (dirs: ReadonlyArray<string>) =>
+        ledger.list.pipe(
+          Effect.map((processes) => new Set(processes.map((child) => child.pid))),
+          Effect.flatMap((ownPids) =>
+            Effect.forEach(dirs, (configDir) => openIn(configDir, ownPids), { concurrency: "unbounded" }),
+          ),
+          Effect.map((perDir) => new Set(perDir.flatMap((ids) => [...ids]))),
+          Effect.catch((error) =>
+            Effect.as(
+              Effect.logWarning("Could not read the Claude processes OpenBot started", error),
+              new Set<string>(),
+            ),
           ),
         )
 
@@ -190,13 +227,19 @@ export const TerminalSessionsLayer = (options?: {
 
       const list = Effect.gen(function* () {
         const dirs = yield* configDirs
-        const found = yield* Effect.forEach(dirs, listDir, { concurrency: "unbounded" })
+        const [found, open] = yield* Effect.all(
+          [Effect.forEach(dirs, listDir, { concurrency: "unbounded" }), openSessionIds(dirs)],
+          { concurrency: 2 },
+        )
         const byId = new Map<string, TerminalSession>()
         for (const session of found.flat()) {
           const known = byId.get(session.id)
           if (known === undefined || known.lastModified < session.lastModified) byId.set(session.id, session)
         }
-        return [...byId.values()].sort((a, b) => b.lastModified - a.lastModified).slice(0, TERMINAL_SESSIONS_LIMIT)
+        return [...byId.values()]
+          .sort((a, b) => b.lastModified - a.lastModified)
+          .slice(0, TERMINAL_SESSIONS_LIMIT)
+          .map((session) => (open.has(session.id) ? { ...session, openInTerminal: true } : session))
       })
 
       const locate = (sessionId: string) =>
