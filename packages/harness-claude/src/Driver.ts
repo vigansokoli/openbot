@@ -96,6 +96,7 @@ export const resolveExecutable = (configured: string | undefined): string | unde
 export interface DriverDeps {
   readonly dataDir: DataDirShape
   readonly ledger?: SessionDeps["ledger"]
+  readonly ownPids?: Set<number>
 }
 
 /** Builds the driver (pure construction; no process is started until `probe`/`openSession`). */
@@ -122,7 +123,7 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
       })
     const models = yield* Ref.make<ReadonlyArray<ModelInfo> | undefined>(undefined)
     const costBaselines = new Map<string, number>()
-    const ownPids = new Set<number>()
+    const ownPids = deps.ownPids ?? new Set<number>()
 
     const probeOnce = runProbe({
       query,

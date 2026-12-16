@@ -242,17 +242,30 @@ describe("a session open in a terminal", () => {
     expect(await claudeSessionOpenInTerminal(live, ID_B)).toBe(false)
   })
 
-  test.skipIf(!existsSync("/proc/self/stat"))(
-    "a Claude process that OpenBot started itself does not count, any other live one does",
-    async () => {
-      const held = (entrypoint: string) =>
-        withMarker({ pid: process.pid, procStart: ownStart(), sessionId: ID_A, kind: "interactive", entrypoint })
-      expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A, new Set([process.pid]))).toBe(false)
-      expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A, new Set([process.pid + 1]))).toBe(true)
-      expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A)).toBe(true)
-      expect(await claudeSessionOpenInTerminal(held("cli"), ID_A, new Set([process.pid + 1]))).toBe(true)
-    },
-  )
+  test("a Claude process that OpenBot started itself does not count, any other live one does", async () => {
+    const held = (entrypoint: string) =>
+      withMarker({ pid: process.pid, sessionId: ID_A, kind: "interactive", entrypoint })
+    expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A, new Set([process.pid]))).toBe(false)
+    expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A, new Set([process.pid + 1]))).toBe(true)
+    expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A)).toBe(true)
+    expect(await claudeSessionOpenInTerminal(held("cli"), ID_A, new Set([process.pid + 1]))).toBe(true)
+  })
+
+  test("a terminal holding the session counts beside OpenBot's own Claude on it", async () => {
+    const other = Bun.spawn(["sleep", "30"])
+    try {
+      const both = withMarker({ pid: process.pid, sessionId: ID_A, entrypoint: "cli" })
+      writeFileSync(
+        join(both, "sessions", `${other.pid}.json`),
+        JSON.stringify({ pid: other.pid, sessionId: ID_A, entrypoint: "sdk-ts" }),
+      )
+      expect(await claudeSessionOpenInTerminal(both, ID_A, new Set([process.pid]))).toBe(true)
+      expect(await claudeSessionOpenInTerminal(both, ID_A, new Set([other.pid]))).toBe(true)
+      expect(await claudeSessionOpenInTerminal(both, ID_A, new Set([process.pid, other.pid]))).toBe(false)
+    } finally {
+      other.kill()
+    }
+  })
 
   test.skipIf(!existsSync("/proc/self/stat"))(
     "a marker whose process id now belongs to another process does not count",
