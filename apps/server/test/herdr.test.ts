@@ -136,10 +136,21 @@ describe("herdr tabs", () => {
     expect(Exit.isSuccess(exit) && exit.value).toEqual({ running: false, tabs: [] })
   })
 
-  test("a herdr that refuses the listing counts as not running", async () => {
+  test("a herdr that refuses the listing is an error, so a client keeps the tabs it saw last", async () => {
     const herdr = fakeHerdr(() => ({ error: { code: "internal", message: "broken" } }))
     const exit = await withHerdr(
       herdr.socketPath,
+      Effect.flatMap(Herdr, (h) => h.tabs),
+    )
+    expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable" })
+  })
+
+  test("a herdr socket nobody listens on means herdr is not running", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "herdr-test-"))
+    folders.push(folder)
+    writeFileSync(join(folder, "herdr.sock"), "")
+    const exit = await withHerdr(
+      join(folder, "herdr.sock"),
       Effect.flatMap(Herdr, (h) => h.tabs),
     )
     expect(Exit.isSuccess(exit) && exit.value).toEqual({ running: false, tabs: [] })

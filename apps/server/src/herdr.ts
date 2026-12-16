@@ -106,7 +106,7 @@ export interface HerdrOpenInput {
 }
 
 export interface HerdrShape {
-  readonly tabs: Effect.Effect<HerdrTabs>
+  readonly tabs: Effect.Effect<HerdrTabs, Unavailable>
   readonly closeSession: (sessionId: string) => Effect.Effect<void, Unavailable>
   readonly openSession: (input: HerdrOpenInput) => Effect.Effect<void, Unavailable>
 }
@@ -126,7 +126,7 @@ export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.La
 
     const tabs = Effect.gen(function* () {
       const [{ panes }, { tabs }] = yield* Effect.all(
-        [ask("pane.list", {}, decodePanes), ask("tab.list", {}, Schema.decodeUnknownSync(TabList))],
+        [askOrError("pane.list", {}, decodePanes), askOrError("tab.list", {}, Schema.decodeUnknownSync(TabList))],
         { concurrency: 2 },
       )
       const labels = new Map(tabs.map((tab) => [tab.tab_id, tab.label ?? ""]))
@@ -138,7 +138,10 @@ export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.La
           return [{ sessionId, label: labels.get(pane.tab_id) || pane.tab_id, status: pane.agent_status }]
         }),
       }
-    }).pipe(Effect.catch((error) => Effect.as(Effect.logDebug("herdr is not available", error), NOT_RUNNING)))
+    }).pipe(
+      Effect.catchIf(notListening, () => Effect.succeed(NOT_RUNNING)),
+      Effect.mapError(unavailable),
+    )
 
     const closeSession = (sessionId: string) =>
       Effect.gen(function* () {

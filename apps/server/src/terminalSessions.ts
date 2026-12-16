@@ -30,7 +30,7 @@ const CLI_START_WAIT_MS = 15_000
 const CONTROL_CHARACTERS = /\p{Cc}+/gu
 
 const tabLabelOf = (title: string): string =>
-  title.replace(CONTROL_CHARACTERS, " ").trim().slice(0, HERDR_LABEL_LENGTH).trim()
+  [...title.replace(CONTROL_CHARACTERS, " ").trim()].slice(0, HERDR_LABEL_LENGTH).join("").trim()
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CACHED_TRANSCRIPTS = 20

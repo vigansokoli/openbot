@@ -819,7 +819,7 @@ export class OpenBotRpcs extends RpcGroup.make(
     success: Bot,
     error: errors(NotFound, InvalidInput, Conflict, HarnessUnavailable, Unavailable),
   }),
-  Rpc.make("terminalSessions.herdr", { success: HerdrTabs, error: errors() }),
+  Rpc.make("terminalSessions.herdr", { success: HerdrTabs, error: errors(Unavailable) }),
   Rpc.make("terminalSessions.openInHerdr", {
     payload: { sessionId: NonEmptyString },
     error: errors(NotFound, InvalidInput, Conflict, Unavailable),

@@ -652,6 +652,13 @@ describe("sending a terminal session back to herdr", () => {
     expect((herdrCalls[0] as HerdrOpenInput).label).toBe(`Fix [31m the upload ${"x".repeat(80)}`.slice(0, 60))
   })
 
+  test("the tab label never cuts a character in half", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    const exit = await openWith(holder(CANONICAL, "/home/maya/src/app", `${"a".repeat(59)}🚀 launch`))
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect((herdrCalls[0] as HerdrOpenInput).label).toBe(`${"a".repeat(59)}🚀`)
+  })
+
   test("a session of another Claude account resumes with that account's config folder", async () => {
     herdrTabs = { running: true, tabs: [] }
     const exit = await openWith(holder(WORK))
