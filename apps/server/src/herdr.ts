@@ -83,11 +83,19 @@ const TabList = Schema.Struct({
   tabs: Schema.Array(Schema.Struct({ tab_id: Schema.String, label: Schema.optionalKey(Schema.NullOr(Schema.String)) })),
 })
 const TabCreated = Schema.Struct({ root_pane: Schema.Struct({ pane_id: Schema.String }) })
+const decodePanes = Schema.decodeUnknownSync(PaneList)
 const anything = (result: unknown) => result
+const NOT_LISTENING = new Set(["ENOENT", "ECONNREFUSED"])
 
-interface ClaudePane {
-  readonly paneId: string
-  readonly tab: HerdrTab
+const notListening = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "code" in error && NOT_LISTENING.has(String(error.code))
+
+const unavailable = (error: unknown) =>
+  new Unavailable({ message: error instanceof Error ? error.message : String(error) })
+
+const claudeSessionOf = (pane: (typeof PaneList.Type)["panes"][number]): string | undefined => {
+  const session = pane.agent_session
+  return pane.agent === "claude" && session?.agent === "claude" && session.kind === "id" ? session.value : undefined
 }
 
 export interface HerdrOpenInput {
@@ -108,39 +116,45 @@ export class Herdr extends Context.Service<Herdr, HerdrShape>()("openbot/server/
 export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.Layer<Herdr> =>
   Layer.sync(Herdr, () => {
     const socketPath = options?.socketPath ?? herdrSocketPath()
-    const ask = <A>(method: string, params: object, decode: (result: unknown) => A) =>
+    const askOrError = <A>(method: string, params: object, decode: (result: unknown) => A) =>
       Effect.tryPromise({
         try: async () => decode(await askHerdr(socketPath, method, params)),
-        catch: (error) => new Unavailable({ message: error instanceof Error ? error.message : String(error) }),
+        catch: (error) => error,
       })
+    const ask = <A>(method: string, params: object, decode: (result: unknown) => A) =>
+      Effect.mapError(askOrError(method, params, decode), unavailable)
 
-    const claudePanes = Effect.gen(function* () {
+    const tabs = Effect.gen(function* () {
       const [{ panes }, { tabs }] = yield* Effect.all(
-        [
-          ask("pane.list", {}, Schema.decodeUnknownSync(PaneList)),
-          ask("tab.list", {}, Schema.decodeUnknownSync(TabList)),
-        ],
+        [ask("pane.list", {}, decodePanes), ask("tab.list", {}, Schema.decodeUnknownSync(TabList))],
         { concurrency: 2 },
       )
       const labels = new Map(tabs.map((tab) => [tab.tab_id, tab.label ?? ""]))
-      return panes.flatMap((pane): Array<ClaudePane> => {
-        const session = pane.agent_session
-        if (pane.agent !== "claude" || session?.agent !== "claude" || session.kind !== "id") return []
-        const label = labels.get(pane.tab_id) || pane.tab_id
-        return [{ paneId: pane.pane_id, tab: { sessionId: session.value, label, status: pane.agent_status } }]
-      })
-    })
-
-    const tabs = claudePanes.pipe(
-      Effect.map((panes): HerdrTabs => ({ running: true, tabs: panes.map((pane) => pane.tab) })),
-      Effect.catch((error) => Effect.as(Effect.logDebug("herdr is not available", error), NOT_RUNNING)),
-    )
+      return {
+        running: true,
+        tabs: panes.flatMap((pane): Array<HerdrTab> => {
+          const sessionId = claudeSessionOf(pane)
+          if (sessionId === undefined) return []
+          return [{ sessionId, label: labels.get(pane.tab_id) || pane.tab_id, status: pane.agent_status }]
+        }),
+      }
+    }).pipe(Effect.catch((error) => Effect.as(Effect.logDebug("herdr is not available", error), NOT_RUNNING)))
 
     const closeSession = (sessionId: string) =>
       Effect.gen(function* () {
-        const panes = yield* claudePanes.pipe(Effect.orElseSucceed((): ReadonlyArray<ClaudePane> => []))
-        const holding = panes.filter((pane) => pane.tab.sessionId === sessionId)
-        for (const pane of holding) yield* ask("pane.close", { pane_id: pane.paneId }, anything)
+        const { panes } = yield* askOrError("pane.list", {}, decodePanes).pipe(
+          Effect.catchIf(notListening, () => Effect.succeed({ panes: [] })),
+          Effect.mapError(unavailable),
+        )
+        for (const pane of panes.filter((candidate) => claudeSessionOf(candidate) === sessionId))
+          yield* ask("pane.close", { pane_id: pane.pane_id }, anything).pipe(
+            Effect.mapError(
+              (error) =>
+                new Unavailable({
+                  message: `herdr did not close the tab: ${error.message}. Close it in herdr, then press Continue again.`,
+                }),
+            ),
+          )
       })
 
     const openSession = (input: HerdrOpenInput) =>

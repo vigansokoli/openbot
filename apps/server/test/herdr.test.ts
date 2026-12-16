@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Cause, Effect, Exit, Fiber, Option } from "effect"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { askHerdr, Herdr, HerdrLayer, herdrSocketPath } from "../src/herdr.ts"
@@ -188,6 +188,41 @@ describe("closing a session in herdr", () => {
     expect(Exit.isSuccess(exit)).toBe(true)
   })
 
+  test("a herdr socket nobody listens on has nothing to close", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "herdr-test-"))
+    folders.push(folder)
+    const stale = join(folder, "herdr.sock")
+    writeFileSync(stale, "")
+    const exit = await withHerdr(
+      stale,
+      Effect.flatMap(Herdr, (h) => h.closeSession(SESSION_A)),
+    )
+    expect(Exit.isSuccess(exit)).toBe(true)
+  })
+
+  test("a herdr that answers but cannot list its panes is an error, not an empty herdr", async () => {
+    const herdr = fakeHerdr((request) =>
+      request.method === "pane.list" ? { error: { code: "internal", message: "busy" } } : listing(request),
+    )
+    const exit = await withHerdr(
+      herdr.socketPath,
+      Effect.flatMap(Herdr, (h) => h.closeSession(SESSION_A)),
+    )
+    expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable" })
+  })
+
+  test("closing needs only the pane list", async () => {
+    const herdr = fakeHerdr((request) =>
+      request.method === "tab.list" ? { error: { code: "internal", message: "busy" } } : listing(request),
+    )
+    const exit = await withHerdr(
+      herdr.socketPath,
+      Effect.flatMap(Herdr, (h) => h.closeSession(SESSION_A)),
+    )
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(herdr.requests.map((r) => r.method)).toEqual(["pane.list", "pane.close", "pane.close"])
+  })
+
   test("a refused close is an Unavailable error", async () => {
     const herdr = fakeHerdr((request) =>
       request.method === "pane.close" ? { error: { code: "pane_not_found", message: "gone" } } : listing(request),
@@ -196,7 +231,11 @@ describe("closing a session in herdr", () => {
       herdr.socketPath,
       Effect.flatMap(Herdr, (h) => h.closeSession(SESSION_B)),
     )
-    expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable", message: "herdr refused pane.close: gone" })
+    expect(errorOf(exit)).toMatchObject({
+      _tag: "Unavailable",
+      message:
+        "herdr did not close the tab: herdr refused pane.close: gone. Close it in herdr, then press Continue again.",
+    })
   })
 })
 

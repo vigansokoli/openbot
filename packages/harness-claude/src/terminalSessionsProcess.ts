@@ -7,7 +7,7 @@ import {
   type TerminalTranscript as TerminalTranscriptType,
 } from "@openbot/contracts"
 import { Schema } from "effect"
-import { open, readdir, readFile, stat } from "node:fs/promises"
+import { lstat, open, readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { profileEnv } from "./profile.ts"
@@ -164,6 +164,8 @@ const isRunning = async (pid: number, procStart: unknown): Promise<boolean> => {
   }
 }
 
+const MAX_MARKER_BYTES = 65_536
+
 const runningHolders = async (
   configDir: string,
   sessionId: string,
@@ -177,7 +179,10 @@ const runningHolders = async (
   const holders: Array<Record<string, unknown>> = []
   for (const name of names) {
     if (!name.endsWith(".json")) continue
-    const marker: unknown = await readFile(join(markers, name), "utf8")
+    const path = join(markers, name)
+    const file = await lstat(path).catch(() => undefined)
+    if (!file?.isFile() || file.size > MAX_MARKER_BYTES) continue
+    const marker: unknown = await readFile(path, "utf8")
       .then((text) => JSON.parse(text))
       .catch(() => undefined)
     if (typeof marker !== "object" || marker === null) continue

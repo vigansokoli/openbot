@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { makeDataDir } from "@openbot/core"
@@ -261,6 +270,17 @@ describe("a session open in a terminal", () => {
       expect(await claudeSessionOpenInCli(marker("cli"), ID_B)).toBe(false)
     },
   )
+
+  test.skipIf(!existsSync("/proc/self/stat"))("a marker that is a link or too big is not read", async () => {
+    const live = { pid: process.pid, procStart: ownStart(), sessionId: ID_A, kind: "interactive" }
+    const big = withMarker({ ...live, padding: "x".repeat(70_000) })
+    const linked = withMarker({ ...live, pid: 1 })
+    const target = join(linked, "target.json")
+    writeFileSync(target, JSON.stringify(live))
+    symlinkSync(target, join(linked, "sessions", "link.json"))
+    expect(await claudeSessionOpenInTerminal(big, ID_A)).toBe(false)
+    expect(await claudeSessionOpenInTerminal(linked, ID_A)).toBe(false)
+  })
 
   test("a Claude process that OpenBot started itself does not count, any other live one does", async () => {
     const held = (entrypoint: string) =>
