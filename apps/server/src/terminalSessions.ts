@@ -7,25 +7,18 @@ import {
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import {
-  BotRepo,
-  BotService,
-  CurrentProfile,
-  DataDir,
-  isInsideWorkspace,
-  MAX_BOT_NAME_LENGTH,
-  Orchestrator,
-} from "@openbot/core"
+import { BotRepo, BotService, CurrentProfile, DataDir, isInsideWorkspace, MAX_BOT_NAME_LENGTH } from "@openbot/core"
 import {
   canonicalClaudeDir,
   claudeSessionOpenInCli,
+  claudeSessionOpenInTerminal,
   claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
   listClaudeTerminalSessions,
   readClaudeTerminalSession,
   type TerminalSessionModel,
 } from "@openbot/harness-claude"
-import { Context, Duration, Effect, Layer, Option, Schedule, Semaphore } from "effect"
+import { Context, Duration, Effect, Layer, Schedule, Semaphore } from "effect"
 import { resolve } from "node:path"
 import { Herdr } from "./herdr.ts"
 import { HarnessProfiles } from "./profiles.ts"
@@ -46,6 +39,7 @@ export interface TerminalSessionReader {
   readonly read: (configDir: string, sessionId: string) => Promise<TerminalTranscript | undefined>
   readonly version: (configDir: string, sessionId: string) => Promise<string | undefined>
   readonly model: (configDir: string, sessionId: string) => Promise<TerminalSessionModel>
+  readonly openInTerminal: (configDir: string, sessionId: string) => Promise<boolean>
   readonly openInCli: (configDir: string, sessionId: string) => Promise<boolean>
 }
 
@@ -54,6 +48,7 @@ const liveReader: TerminalSessionReader = {
   read: (configDir, sessionId) => readClaudeTerminalSession(configDir, sessionId),
   version: claudeTerminalSessionVersion,
   model: claudeTerminalSessionModel,
+  openInTerminal: claudeSessionOpenInTerminal,
   openInCli: claudeSessionOpenInCli,
 }
 
@@ -84,7 +79,7 @@ export interface TerminalSessionsShape {
   readonly modelOf: (configDir: string, sessionId: string) => Effect.Effect<TerminalSessionModel>
   readonly oneMoveAtATime: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly claudeEnv: (configDir: string) => Readonly<Record<string, string>>
-  readonly openInCli: (configDir: string, sessionId: string) => Effect.Effect<boolean, Unavailable>
+  readonly isOpen: (configDir: string, sessionId: string) => Effect.Effect<boolean, Unavailable>
   readonly untilOpenInCli: (configDir: string, sessionId: string) => Effect.Effect<void, Unavailable>
 }
 
@@ -226,15 +221,20 @@ export const TerminalSessionsLayer = (options?: {
       const claudeEnv = (configDir: string): Readonly<Record<string, string>> =>
         configDir === canonical ? {} : { CLAUDE_CONFIG_DIR: configDir }
 
-      const openInCli = (configDir: string, sessionId: string) =>
-        Effect.tryPromise({
-          try: () => reader.openInCli(configDir, sessionId),
-          catch: (error) =>
-            new Unavailable({ message: `Could not check whether a terminal has this session open: ${String(error)}` }),
-        })
+      const holderCheck =
+        (check: (configDir: string, sessionId: string) => Promise<boolean>) => (configDir: string, sessionId: string) =>
+          Effect.tryPromise({
+            try: () => check(configDir, sessionId),
+            catch: (error) =>
+              new Unavailable({
+                message: `Could not check whether a Claude process has this session open: ${String(error)}`,
+              }),
+          })
+
+      const isOpen = holderCheck(reader.openInTerminal)
 
       const untilOpenInCli = (configDir: string, sessionId: string) =>
-        openInCli(configDir, sessionId).pipe(
+        holderCheck(reader.openInCli)(configDir, sessionId).pipe(
           Effect.filterOrFail(
             (open) => open,
             () =>
@@ -254,7 +254,7 @@ export const TerminalSessionsLayer = (options?: {
         modelOf,
         oneMoveAtATime: moveLock.withPermit,
         claudeEnv,
-        openInCli,
+        isOpen,
         untilOpenInCli,
       }
     }),
@@ -328,12 +328,9 @@ export const openTerminalSessionInHerdr = (sessionId: string) =>
         if (!running) return yield* new Unavailable({ message: "herdr is not running on this computer." })
         if (tabs.some((tab) => tab.sessionId === sessionId))
           return yield* new Conflict({ reason: "This session is already open in herdr." })
-        if (yield* terminalSessions.openInCli(configDir, sessionId))
-          return yield* new Conflict({ reason: "This session is open in another terminal. Close it there first." })
-        const linked = yield* linkedBotOf(sessionId)
-        if (linked !== undefined && Option.isSome(yield* (yield* Orchestrator).activeTurn(linked.id)))
+        if (yield* terminalSessions.isOpen(configDir, sessionId))
           return yield* new Conflict({
-            reason: `${linked.name} is working in this session. Try again when it is done.`,
+            reason: "This session is open in another terminal, or a Bot is working in it. Try again when it is free.",
           })
         yield* herdr.openSession({
           sessionId,

@@ -11,7 +11,7 @@ import {
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotRepo, BotService, CurrentProfile, DataDir, Orchestrator } from "@openbot/core"
+import { BotRepo, BotService, CurrentProfile, DataDir } from "@openbot/core"
 import type { TerminalSessionModel } from "@openbot/harness-claude"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { Herdr, type HerdrOpenInput } from "../src/herdr.ts"
@@ -79,6 +79,7 @@ describe("TerminalSessions.list", () => {
       },
       read: async () => undefined,
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async () => undefined,
     }
@@ -98,6 +99,7 @@ describe("TerminalSessions.list", () => {
       },
       read: async () => undefined,
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async () => undefined,
     }
@@ -125,6 +127,7 @@ describe("TerminalSessions.read", () => {
       list: async () => [],
       read: async (dir, id) => (dir === WORK && id === ID_C ? transcript : undefined),
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async (dir) => (dir === WORK ? "v1" : undefined),
     }
@@ -138,6 +141,7 @@ describe("TerminalSessions.read", () => {
         list: async () => [],
         read: async (dir) => (dir === newerIn ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")),
         model: async () => ({}),
+        openInTerminal: async () => false,
         openInCli: async () => false,
         version: async () => "v1",
       }
@@ -150,6 +154,7 @@ describe("TerminalSessions.read", () => {
       list: async () => [],
       read: async () => transcriptOf(ID_B, 1),
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async (dir) => {
         if (dir === CANONICAL) throw new Error("permission denied")
@@ -168,6 +173,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_B, 1)
       },
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async () => "v1",
     }
@@ -185,6 +191,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_A, reads)
       },
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async (dir) => (dir === CANONICAL ? version : undefined),
     }
@@ -212,6 +219,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_B, 200, "newer")
       },
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async () => "v1",
     }
@@ -235,6 +243,7 @@ describe("TerminalSessions.read", () => {
         return dir === WORK ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")
       },
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async (dir) => (dir === WORK && !workHolds ? undefined : "v1"),
     }
@@ -261,6 +270,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_A, 1)
       },
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async (dir) => (dir === CANONICAL ? "v1" : undefined),
     }
@@ -276,6 +286,7 @@ describe("TerminalSessions.read", () => {
       list: async () => [],
       read: async () => undefined,
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async () => undefined,
     }
@@ -292,6 +303,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_A, 1)
       },
       model: async () => ({}),
+      openInTerminal: async () => false,
       openInCli: async () => false,
       version: async () => {
         calls++
@@ -362,6 +374,7 @@ describe("continuing a terminal session in OpenBot", () => {
     }),
     version: async (dir) => (dir === holder ? "v1" : undefined),
     model: async () => lastReply,
+    openInTerminal: async () => false,
     openInCli: async () => false,
   })
 
@@ -562,15 +575,9 @@ describe("continuing a terminal session in OpenBot", () => {
 })
 
 describe("sending a terminal session back to herdr", () => {
-  let working = false
-  let linked: ReadonlyArray<Bot> = []
-  const orchestrator = Layer.succeed(Orchestrator, {
-    activeTurn: () => Effect.sync(() => (working ? Option.some({}) : Option.none())),
-  } as unknown as Orchestrator["Service"])
-  const repo = Layer.succeed(BotRepo, { list: Effect.sync(() => linked) } as unknown as BotRepo["Service"])
-
   let cliHolds: "never" | "always" | "after open" | "a moment after open" = "after open"
   let checksAfterOpen = 0
+  let sdkHolds = false
   const opened = () => herdrCalls.some((call) => typeof call !== "string")
   const holder = (
     holderDir: string,
@@ -585,6 +592,7 @@ describe("sending a terminal session back to herdr", () => {
     }),
     version: async (dir) => (dir === holderDir ? "v1" : undefined),
     model: async () => ({}),
+    openInTerminal: async () => cliHolds === "always" || sdkHolds,
     openInCli: async () =>
       cliHolds === "always" ||
       (cliHolds === "after open" && opened()) ||
@@ -602,8 +610,6 @@ describe("sending a terminal session back to herdr", () => {
               Layer.provide(profilesLayer(profiles)),
             ),
             herdrLayer,
-            orchestrator,
-            repo,
           ),
         ),
       ),
@@ -657,16 +663,14 @@ describe("sending a terminal session back to herdr", () => {
     expect(herdrCalls).toEqual([])
   })
 
-  test("a session whose bot is in a turn is not opened, so two Claude processes never write it at once", async () => {
+  test("a session that a Bot's Claude process holds is not opened, so two Claude processes never write it at once", async () => {
     herdrTabs = { running: true, tabs: [] }
-    linked = [{ id: "bot_linked", name: "Upload fixer", terminalSession: { sessionId: ID_A } } as unknown as Bot]
-    working = true
+    sdkHolds = true
     const busy = await openWith(holder(CANONICAL))
-    working = false
-    const idle = await openWith(holder(CANONICAL))
-    linked = []
+    sdkHolds = false
+    const free = await openWith(holder(CANONICAL))
     expect(failureOf(busy)).toMatchObject({ _tag: "Conflict" })
-    expect(Exit.isSuccess(idle)).toBe(true)
+    expect(Exit.isSuccess(free)).toBe(true)
   })
 
   test("a session open in another terminal is not opened again", async () => {

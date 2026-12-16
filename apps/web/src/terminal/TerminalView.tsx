@@ -203,7 +203,8 @@ function ContinueButton({
     setConfirming(undefined)
     onContinued(r.value.directConversationId)
   }
-  const working = confirming?.status === "working"
+  const shown = herdrTab ?? confirming
+  const midTurn = shown?.status === "working" || shown?.status === "blocked"
   return (
     <>
       <PillButton
@@ -220,11 +221,11 @@ function ContinueButton({
       <ConfirmDialog
         open={confirming !== undefined}
         title="Close the herdr tab and continue here?"
-        body={`This session is open in the herdr tab "${confirming?.label}".${
-          working ? " It is working now, and closing the tab stops that work." : ""
+        body={`This session is open in the herdr tab "${shown?.label}".${
+          midTurn ? " Claude is in the middle of a turn there, and closing the tab stops it." : ""
         } OpenBot closes that tab, then continues the session here.`}
         confirmLabel="Close tab and continue"
-        danger={working}
+        danger={midTurn}
         pending={continueHere.pending}
         error={continueHere.error}
         onCancel={() => {

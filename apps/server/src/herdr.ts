@@ -71,6 +71,7 @@ const PaneList = Schema.Struct({
     Schema.Struct({
       pane_id: Schema.String,
       tab_id: Schema.String,
+      agent: Schema.optionalKey(Schema.NullOr(Schema.String)),
       agent_status: Schema.String,
       agent_session: Schema.optionalKey(
         Schema.NullOr(Schema.Struct({ agent: Schema.String, kind: Schema.String, value: Schema.String })),
@@ -124,7 +125,7 @@ export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.La
       const labels = new Map(tabs.map((tab) => [tab.tab_id, tab.label ?? ""]))
       return panes.flatMap((pane): Array<ClaudePane> => {
         const session = pane.agent_session
-        if (session?.agent !== "claude" || session.kind !== "id") return []
+        if (pane.agent !== "claude" || session?.agent !== "claude" || session.kind !== "id") return []
         const label = labels.get(pane.tab_id) || pane.tab_id
         return [{ paneId: pane.pane_id, tab: { sessionId: session.value, label, status: pane.agent_status } }]
       })

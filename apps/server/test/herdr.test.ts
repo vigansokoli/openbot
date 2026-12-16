@@ -30,6 +30,7 @@ const PANES = [
   { pane_id: "w1:p4", tab_id: "w1:t4", agent_status: "unknown" },
   { ...claudePane("w1:p5", "w1:t4", SESSION_B), agent_session: { agent: "codex", kind: "id", value: SESSION_B } },
   { ...claudePane("w1:p6", "w1:t4", SESSION_B), agent_session: { agent: "claude", kind: "path", value: "/x" } },
+  { ...claudePane("w1:p7", "w1:t4", SESSION_A), agent: null },
 ]
 const TABS = [
   { tab_id: "w1:t1", label: "pr thingy check" },
