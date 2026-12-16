@@ -73,7 +73,7 @@ import {
   TranscriptWindow,
 } from "./stream.ts"
 import { Task, TaskDetail } from "./task.ts"
-import { TerminalSession, TerminalTranscript } from "./terminal.ts"
+import { HerdrTabs, TerminalSession, TerminalTranscript } from "./terminal.ts"
 import { Attachment, MessageDelivery, Turn } from "./transcript.ts"
 
 // ---------------------------------------------------------------------------- errors (architecture §6)
@@ -815,9 +815,14 @@ export class OpenBotRpcs extends RpcGroup.make(
   // terminal sessions
   Rpc.make("terminalSessions.list", { success: Schema.Array(TerminalSession), error: errors() }),
   Rpc.make("terminalSessions.continue", {
-    payload: { sessionId: NonEmptyString },
+    payload: { sessionId: NonEmptyString, closeHerdrTab: Schema.optionalKey(Schema.Boolean) },
     success: Bot,
-    error: errors(NotFound, InvalidInput, Conflict, HarnessUnavailable),
+    error: errors(NotFound, InvalidInput, Conflict, HarnessUnavailable, Unavailable),
+  }),
+  Rpc.make("terminalSessions.herdr", { success: HerdrTabs, error: errors(Unavailable) }),
+  Rpc.make("terminalSessions.openInHerdr", {
+    payload: { sessionId: NonEmptyString },
+    error: errors(NotFound, InvalidInput, Conflict, Unavailable),
   }),
   Rpc.make("terminalSessions.read", {
     payload: { sessionId: NonEmptyString },

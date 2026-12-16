@@ -112,6 +112,14 @@ const MOCK_TERMINAL_SESSION = {
   lastModified: Date.now() - 4 * 60_000,
 } as const
 
+const MOCK_TERMINAL_SESSION_IN_A_TERMINAL = {
+  id: "9c41d2a7-5e3b-4f80-a6d1-2b7e8c0f4d13",
+  title: "Bump the image library",
+  cwd: "/home/maya/src/app",
+  lastModified: Date.now() - 40 * 60_000,
+  openInTerminal: true,
+} as const
+
 const MOCK_TERMINAL_ITEMS = [
   { key: "m1:0", kind: "user", text: "The upload test fails one run in ten. Find out why." },
   { key: "m2:0", kind: "tool", toolName: "Bash", text: "Run the upload test 20 times" },
@@ -165,6 +173,7 @@ const STT_DOWNLOAD_STEP_BYTES = 200 * 1024 * 1024
 
 export class MockBrain {
   readonly roster = new RosterReplica()
+  private herdrHoldsTerminalSession = true
   readonly convs = new Map<string, ConversationReplica>()
   readonly revisions = new Map<string, number>()
   readonly running = new Map<string, Running>()
@@ -2372,11 +2381,25 @@ export class MockBrain {
         })(),
       "rules.delete": ({ ruleId }) => sync(() => void this.rules.delete(ruleId))(),
       "usage.byBot": () => Effect.succeed([...this.usage.values()]),
-      "terminalSessions.continue": ({ sessionId }) =>
+      "terminalSessions.continue": ({ sessionId, closeHerdrTab }) =>
         sessionId === MOCK_TERMINAL_SESSION.id
-          ? sync(() => this.createBot({ name: MOCK_TERMINAL_SESSION.title, harness: { kind: "claude" } }))()
+          ? sync(() => {
+              if (closeHerdrTab === true) this.herdrHoldsTerminalSession = false
+              return this.createBot({ name: MOCK_TERMINAL_SESSION.title, harness: { kind: "claude" } })
+            })()
           : Effect.fail(new NotFound({ entity: "terminal session", id: sessionId })),
-      "terminalSessions.list": () => Effect.succeed([MOCK_TERMINAL_SESSION]),
+      "terminalSessions.list": () => Effect.succeed([MOCK_TERMINAL_SESSION, MOCK_TERMINAL_SESSION_IN_A_TERMINAL]),
+      "terminalSessions.herdr": () =>
+        Effect.sync(() => ({
+          running: true,
+          tabs: this.herdrHoldsTerminalSession
+            ? [{ sessionId: MOCK_TERMINAL_SESSION.id, label: "upload test", status: "working" }]
+            : [],
+        })),
+      "terminalSessions.openInHerdr": () =>
+        this.herdrHoldsTerminalSession
+          ? Effect.fail(new Conflict({ reason: "This session is already open in herdr." }))
+          : sync(() => void (this.herdrHoldsTerminalSession = true))(),
       "terminalSessions.read": ({ sessionId }) =>
         sessionId === MOCK_TERMINAL_SESSION.id
           ? Effect.succeed({ session: MOCK_TERMINAL_SESSION, items: MOCK_TERMINAL_ITEMS, earlierOmitted: 0 })

@@ -1,15 +1,15 @@
-import { ChevronLeft, MessageSquare, SquareTerminal, X } from "lucide-react"
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react"
+import { ChevronLeft, CornerUpLeft, MessageSquare, SquareTerminal, X } from "lucide-react"
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Option } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import type { ConversationId, TerminalItem, TerminalSession } from "@openbot/contracts"
+import type { ConversationId, HerdrTab, HerdrTabs, TerminalItem, TerminalSession } from "@openbot/contracts"
 import { formatTimestamp } from "@openbot/app-model"
-import { terminalSessionsAtom, terminalTranscriptAtom } from "@openbot/client"
+import { herdrTabsAtom, terminalSessionsAtom, terminalTranscriptAtom } from "@openbot/client"
 import { Icon, IconButton, PillButton, Spinner, cn } from "@openbot/ui"
 import { Markdown } from "../chat/Markdown.tsx"
 import { useLayoutMode } from "../app/layout.ts"
-import { ErrorLine, useCommand } from "../details/kit.tsx"
+import { ConfirmDialog, ErrorLine, useCommand } from "../details/kit.tsx"
 
 const LIST_REFRESH_MS = 10_000
 const TRANSCRIPT_REFRESH_MS = 3_000
@@ -29,6 +29,24 @@ const lastGood = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | undefined =>
   Option.getOrUndefined(AsyncResult.value(result))
 
 const folderOf = (cwd: string | undefined): string | undefined => cwd?.replace(/^\/home\/[^/]+/, "~")
+
+const herdrTabsOf = (herdr: HerdrTabs | undefined, sessionId: string): ReadonlyArray<HerdrTab> =>
+  herdr?.tabs.filter((tab) => tab.sessionId === sessionId) ?? []
+
+const herdrLine = (tabs: ReadonlyArray<HerdrTab>): string =>
+  `Open in herdr: ${tabs.map((tab) => `${tab.label} (${tab.status})`).join(", ")}`
+
+export const openLineOf = (session: TerminalSession, tabs: ReadonlyArray<HerdrTab>): string | undefined =>
+  tabs.length > 0 ? herdrLine(tabs) : session.openInTerminal ? "Open in a terminal" : undefined
+
+const tabNames = (tabs: ReadonlyArray<HerdrTab>): string =>
+  `${tabs.length === 1 ? "tab" : "tabs"} ${tabs.map((tab) => `"${tab.label}"`).join(", ")}`
+
+function useHerdrTabs(ms: number): HerdrTabs | undefined {
+  const result = useAtomValue(herdrTabsAtom)
+  useRefreshEvery(useAtomRefresh(herdrTabsAtom), ms, result.waiting)
+  return lastGood(result)
+}
 
 function Header({
   title,
@@ -74,12 +92,15 @@ const Centered = ({ children }: { readonly children: ReactNode }) => (
 
 function SessionRow({
   session,
+  herdrTabs,
   onOpen,
 }: {
   readonly session: TerminalSession
+  readonly herdrTabs: ReadonlyArray<HerdrTab>
   readonly onOpen: () => void
 }): ReactNode {
   const folder = folderOf(session.cwd)
+  const openLine = openLineOf(session, herdrTabs)
   return (
     <button
       type="button"
@@ -97,6 +118,11 @@ function SessionRow({
           {session.gitBranch && session.gitBranch !== "HEAD" ? ` · ${session.gitBranch}` : ""}
         </span>
       )}
+      {openLine && (
+        <span className="truncate text-xs text-fg-secondary" data-testid="terminal-open-line">
+          {openLine}
+        </span>
+      )}
     </button>
   )
 }
@@ -112,6 +138,7 @@ function SessionList({
   const result = useAtomValue(terminalSessionsAtom)
   useRefreshEvery(useAtomRefresh(terminalSessionsAtom), LIST_REFRESH_MS, result.waiting)
   const sessions = lastGood(result)
+  const herdr = useHerdrTabs(LIST_REFRESH_MS)
   return (
     <>
       <Header
@@ -127,7 +154,12 @@ function SessionList({
               <Centered>No Claude Code sessions found on this computer.</Centered>
             ) : (
               sessions.map((session) => (
-                <SessionRow key={session.id} session={session} onOpen={() => onOpen(session.id)} />
+                <SessionRow
+                  key={session.id}
+                  session={session}
+                  herdrTabs={herdrTabsOf(herdr, session.id)}
+                  onOpen={() => onOpen(session.id)}
+                />
               ))
             )
           ) : AsyncResult.isFailure(result) ? (
@@ -164,28 +196,73 @@ function Item({ item }: { readonly item: TerminalItem }): ReactNode {
 
 function ContinueButton({
   sessionId,
+  herdrTabs,
   onContinued,
 }: {
   readonly sessionId: string
+  readonly herdrTabs: ReadonlyArray<HerdrTab>
   readonly onContinued: (conversationId: ConversationId) => void
 }): ReactNode {
   const continueHere = useCommand("terminalSessions.continue", sessionId)
+  const [confirming, setConfirming] = useState<ReadonlyArray<HerdrTab>>()
+  const run = async (closeHerdrTab: boolean) => {
+    const r = await continueHere.run(closeHerdrTab ? { sessionId, closeHerdrTab } : { sessionId })
+    if (!r.ok) return
+    setConfirming(undefined)
+    onContinued(r.value.directConversationId)
+  }
+  const shown = herdrTabs.length > 0 ? herdrTabs : (confirming ?? [])
+  const midTurn = shown.some((tab) => tab.status === "working" || tab.status === "blocked")
   return (
     <>
       <PillButton
         size="md"
         variant="secondary"
         leadingIcon={MessageSquare}
-        loading={continueHere.pending}
-        onClick={async () => {
-          const r = await continueHere.run({ sessionId })
-          if (r.ok) onContinued(r.value.directConversationId)
-        }}
+        loading={continueHere.pending && !confirming}
+        onClick={() => (herdrTabs.length > 0 ? setConfirming(herdrTabs) : void run(false))}
         data-testid="terminal-continue"
       >
         Continue here
       </PillButton>
-      {continueHere.error && <ErrorLine className="basis-full">{continueHere.error}</ErrorLine>}
+      {continueHere.error && !confirming && <ErrorLine className="basis-full">{continueHere.error}</ErrorLine>}
+      <ConfirmDialog
+        open={confirming !== undefined}
+        title="Close the herdr tab and continue here?"
+        body={`This session is open in the herdr ${tabNames(shown)}.${
+          midTurn ? " Claude is in the middle of a turn there, and closing the tab stops it." : ""
+        } OpenBot closes that tab, then continues the session here.`}
+        confirmLabel="Close tab and continue"
+        danger={midTurn}
+        pending={continueHere.pending}
+        error={continueHere.error}
+        onCancel={() => {
+          setConfirming(undefined)
+          continueHere.clearError()
+        }}
+        onConfirm={() => void run(true)}
+      />
+    </>
+  )
+}
+
+function BackToHerdrButton({ sessionId, onOpened }: { readonly sessionId: string; readonly onOpened: () => void }) {
+  const open = useCommand("terminalSessions.openInHerdr", sessionId)
+  return (
+    <>
+      <PillButton
+        size="md"
+        variant="ghost"
+        leadingIcon={CornerUpLeft}
+        loading={open.pending}
+        onClick={async () => {
+          if ((await open.run({ sessionId })).ok) onOpened()
+        }}
+        data-testid="terminal-back-to-herdr"
+      >
+        Back to herdr
+      </PillButton>
+      {open.error && <ErrorLine className="basis-full">{open.error}</ErrorLine>}
     </>
   )
 }
@@ -203,6 +280,9 @@ function SessionTranscript({
   const result = useAtomValue(atom)
   useRefreshEvery(useAtomRefresh(atom), TRANSCRIPT_REFRESH_MS, result.waiting)
   const transcript = lastGood(result)
+  const herdr = useHerdrTabs(TRANSCRIPT_REFRESH_MS)
+  const refreshHerdr = useAtomRefresh(herdrTabsAtom)
+  const herdrTabs = herdrTabsOf(herdr, sessionId)
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const lastKey = transcript?.items.at(-1)?.key
@@ -217,8 +297,15 @@ function SessionTranscript({
     <>
       <Header
         title={transcript?.session.title ?? "Terminal session"}
-        subtitle={folder}
-        action={<ContinueButton sessionId={sessionId} onContinued={onContinued} />}
+        subtitle={[folder, herdrTabs.length > 0 && herdrLine(herdrTabs)].filter(Boolean).join(" · ")}
+        action={
+          <>
+            {herdr?.running && herdrTabs.length === 0 && (
+              <BackToHerdrButton sessionId={sessionId} onOpened={refreshHerdr} />
+            )}
+            <ContinueButton sessionId={sessionId} herdrTabs={herdrTabs} onContinued={onContinued} />
+          </>
+        }
         onBack={onBack}
       />
       <div

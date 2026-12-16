@@ -10,6 +10,7 @@ export const TerminalSession = Schema.Struct({
   gitBranch: Schema.optionalKey(Schema.String),
   lastModified: Schema.Number,
   createdAt: Schema.optionalKey(Schema.Number),
+  openInTerminal: Schema.optionalKey(Schema.Boolean),
 })
 export type TerminalSession = typeof TerminalSession.Type
 
@@ -28,3 +29,16 @@ export const TerminalTranscript = Schema.Struct({
   earlierOmitted: Schema.Number,
 })
 export type TerminalTranscript = typeof TerminalTranscript.Type
+
+export const HerdrTab = Schema.Struct({
+  sessionId: Schema.String,
+  label: Schema.String,
+  status: Schema.String,
+})
+export type HerdrTab = typeof HerdrTab.Type
+
+export const HerdrTabs = Schema.Struct({
+  running: Schema.Boolean,
+  tabs: Schema.Array(HerdrTab),
+})
+export type HerdrTabs = typeof HerdrTabs.Type

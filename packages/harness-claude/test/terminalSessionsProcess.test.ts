@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { makeDataDir } from "@openbot/core"
@@ -7,6 +16,8 @@ import { Effect } from "effect"
 import { makeClaudeDriver } from "../src/Driver.ts"
 import { tempDir } from "./support.ts"
 import {
+  claudeSessionIdsOpenInCli,
+  claudeSessionOpenInCli,
   claudeSessionOpenInTerminal,
   claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
@@ -16,6 +27,8 @@ import {
 
 const ID_A = "44444444-4444-4444-8444-444444444444"
 const ID_B = "55555555-5555-4555-8555-555555555555"
+const ID_C = "66666666-6666-4666-8666-666666666666"
+const ID_D = "77777777-7777-4777-8777-777777777777"
 const roots: string[] = []
 
 const configDirWith = (sessionId: string, question: string): string => {
@@ -242,6 +255,36 @@ describe("a session open in a terminal", () => {
     expect(await claudeSessionOpenInTerminal(live, ID_B)).toBe(false)
   })
 
+  test.skipIf(!existsSync("/proc/self/stat"))(
+    "only a Claude started from a command line counts as open in a CLI",
+    async () => {
+      const marker = (entrypoint?: string) =>
+        withMarker({
+          pid: process.pid,
+          procStart: ownStart(),
+          sessionId: ID_A,
+          kind: "interactive",
+          ...(entrypoint ? { entrypoint } : {}),
+        })
+      expect(await claudeSessionOpenInCli(marker("cli"), ID_A)).toBe(true)
+      expect(await claudeSessionOpenInCli(marker(), ID_A)).toBe(true)
+      expect(await claudeSessionOpenInCli(marker("sdk-ts"), ID_A)).toBe(false)
+      expect(await claudeSessionOpenInTerminal(marker("sdk-ts"), ID_A)).toBe(true)
+      expect(await claudeSessionOpenInCli(marker("cli"), ID_B)).toBe(false)
+    },
+  )
+
+  test.skipIf(!existsSync("/proc/self/stat"))("a marker that is a link or too big is not read", async () => {
+    const live = { pid: process.pid, procStart: ownStart(), sessionId: ID_A, kind: "interactive" }
+    const big = withMarker({ ...live, padding: "x".repeat(70_000) })
+    const linked = withMarker({ ...live, pid: 1 })
+    const target = join(linked, "target.json")
+    writeFileSync(target, JSON.stringify(live))
+    symlinkSync(target, join(linked, "sessions", "link.json"))
+    expect(await claudeSessionOpenInTerminal(big, ID_A)).toBe(false)
+    expect(await claudeSessionOpenInTerminal(linked, ID_A)).toBe(false)
+  })
+
   test("a Claude process that OpenBot started itself does not count, any other live one does", async () => {
     const held = (entrypoint: string) =>
       withMarker({ pid: process.pid, sessionId: ID_A, kind: "interactive", entrypoint })
@@ -265,6 +308,20 @@ describe("a session open in a terminal", () => {
     } finally {
       other.kill()
     }
+  })
+
+  test("the sessions open in a CLI are those a live Claude started from a command line holds", async () => {
+    const markers = withMarker({ pid: process.pid, sessionId: ID_A, entrypoint: "cli" })
+    const write = (name: string, marker: Record<string, unknown>) =>
+      writeFileSync(join(markers, "sessions", `${name}.json`), JSON.stringify(marker))
+    write("bot", { pid: process.pid, sessionId: ID_B, entrypoint: "sdk-ts" })
+    write("print", { pid: process.pid, sessionId: ID_B, entrypoint: "sdk-cli" })
+    write("older-cli", { pid: process.pid, sessionId: ID_D })
+    write("exited", { pid: 2 ** 22 + 1, procStart: 1, sessionId: ID_C, entrypoint: "cli" })
+    write("text-pid", { pid: String(process.pid), sessionId: ID_C, entrypoint: "cli" })
+    write("no-session", { pid: process.pid, entrypoint: "cli" })
+    expect([...(await claudeSessionIdsOpenInCli(markers))].sort()).toEqual([ID_A, ID_D].sort())
+    expect([...(await claudeSessionIdsOpenInCli(join(markers, "missing")))]).toEqual([])
   })
 
   test.skipIf(!existsSync("/proc/self/stat"))(

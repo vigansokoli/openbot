@@ -188,7 +188,7 @@ const makeEnv = (
         query,
         executable: "bundled",
         newUuid: () => `uuid-${++uuid}`,
-        env: { PATH: "/usr/bin", CLAUDECODE: "1", HOME: "/home/x" },
+        env: { PATH: "/usr/bin", CLAUDECODE: "1", HOME: "/home/x", HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1" },
         ...options.config,
       },
       { dataDir: makeDataDir(root), ledger: options.ledger },
@@ -292,6 +292,8 @@ describe("Claude session (fake query)", () => {
         // env hygiene: the parent Claude Code marker is dropped, the client app is set
         const env = options.env as Record<string, string>
         expect(env.CLAUDECODE).toBeUndefined()
+        expect(env.HERDR_ENV).toBeUndefined()
+        expect(env.HERDR_PANE_ID).toBeUndefined()
         expect(env.HOME).toBe("/home/x")
         expect(env.CLAUDE_AGENT_SDK_CLIENT_APP).toStartWith("openbot/")
         // tokens never reach the CLI command line: only setMcpServers (stdin) carries them

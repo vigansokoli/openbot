@@ -58,7 +58,7 @@ export const cleanEnv = (
   const env: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined) continue
-    if (key === "CLAUDECODE") continue
+    if (key === "CLAUDECODE" || key.startsWith("HERDR_")) continue
     if (
       key.startsWith("CLAUDE_CODE_") &&
       key !== "CLAUDE_CODE_OAUTH_TOKEN" &&

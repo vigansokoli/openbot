@@ -105,6 +105,7 @@ import {
 } from "./listeners.ts"
 import { HarnessProfilesLayer, type ProfileOptions } from "./profiles.ts"
 import { HarnessQuotasLayer } from "./quotas.ts"
+import { HerdrLayer } from "./herdr.ts"
 import { TerminalSessionsLayer } from "./terminalSessions.ts"
 import { HarnessSignInsLayer } from "./signIns.ts"
 import { InternalRoutes, PublicRoutes } from "./routes.ts"
@@ -477,7 +478,7 @@ export const ServerLive = (config: ServerConfigShape, options?: ServerOptions) =
       Layer.provideMerge(
         Layer.merge(
           Layer.provideMerge(
-            Layer.merge(HarnessQuotasLayer(), TerminalSessionsLayer()),
+            Layer.mergeAll(HarnessQuotasLayer(), TerminalSessionsLayer(), HerdrLayer()),
             HarnessProfilesLayer(options?.profiles),
           ),
           HarnessSignInsLayer(),
