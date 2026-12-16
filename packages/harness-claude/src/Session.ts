@@ -52,6 +52,7 @@ export interface SessionDeps {
   readonly spawn: "process-group" | "sdk"
   /** Last `total_cost_usd` per native session, so a resume in this brain charges its first turn. */
   readonly costBaselines?: Map<string, number> | undefined
+  readonly ownPids?: Set<number> | undefined
   /** Records/removes the CLI pid in the `ProcessLedger` (D2.5). */
   readonly ledger?:
     | {
@@ -206,9 +207,11 @@ export const openClaudeSession = Effect.fn("ClaudeSession.open")(function* (
     deps.spawn === "process-group" && supportsProcessGroups
       ? makeProcessGroupSpawner({
           onSpawn: (pid) => {
+            deps.ownPids?.add(pid)
             if (ledger) ledgerOp(ledger.record(pid, input.sessionKey))
           },
           onExit: (pid) => {
+            deps.ownPids?.delete(pid)
             if (ledger) ledgerOp(ledger.remove(pid))
           },
           onStderr: pushStderr,

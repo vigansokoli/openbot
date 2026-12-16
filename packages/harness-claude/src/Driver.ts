@@ -122,6 +122,7 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
       })
     const models = yield* Ref.make<ReadonlyArray<ModelInfo> | undefined>(undefined)
     const costBaselines = new Map<string, number>()
+    const ownPids = new Set<number>()
 
     const probeOnce = runProbe({
       query,
@@ -153,7 +154,7 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
       }),
       sessionOpenInTerminal: (nativeSessionId) =>
         Effect.tryPromise({
-          try: () => claudeSessionOpenInTerminal(defaultClaudeConfigDir(env, config.home), nativeSessionId),
+          try: () => claudeSessionOpenInTerminal(defaultClaudeConfigDir(env, config.home), nativeSessionId, ownPids),
           catch: (cause) =>
             new HarnessError({
               harness: HARNESS,
@@ -203,6 +204,7 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
           ensureDirectory,
           spawn: config.spawn ?? "process-group",
           ledger: deps.ledger,
+          ownPids,
           costBaselines,
         }
         return openClaudeSession(input, sessionDeps)

@@ -243,6 +243,18 @@ describe("a session open in a terminal", () => {
   })
 
   test.skipIf(!existsSync("/proc/self/stat"))(
+    "a Claude process that OpenBot started itself does not count, any other live one does",
+    async () => {
+      const held = (entrypoint: string) =>
+        withMarker({ pid: process.pid, procStart: ownStart(), sessionId: ID_A, kind: "interactive", entrypoint })
+      expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A, new Set([process.pid]))).toBe(false)
+      expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A, new Set([process.pid + 1]))).toBe(true)
+      expect(await claudeSessionOpenInTerminal(held("sdk-ts"), ID_A)).toBe(true)
+      expect(await claudeSessionOpenInTerminal(held("cli"), ID_A, new Set([process.pid + 1]))).toBe(true)
+    },
+  )
+
+  test.skipIf(!existsSync("/proc/self/stat"))(
     "a marker whose process id now belongs to another process does not count",
     async () => {
       const reused = withMarker({ pid: process.pid, procStart: ownStart() - 1, sessionId: ID_A })

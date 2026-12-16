@@ -4,7 +4,7 @@ import { type HarnessSession, HarnessRegistry, makeDataDir, type OpenSessionInpu
 import { TestPorts } from "@openbot/core/testing"
 import { Effect, Exit, Layer, Scope } from "effect"
 import type { ChildProcess } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { type ClaudeHarnessConfig, ClaudeHarnessLive, makeClaudeDriver } from "../src/Driver.ts"
 import type { ClaudeQueryFunction } from "../src/sdk.ts"
@@ -1258,6 +1258,53 @@ describe.skipIf(!supportsProcessGroups)("Claude session process lifetime (proces
         }).pipe(Effect.provide(layer))
       }),
     ))
+
+  test.skipIf(!existsSync("/proc/self/stat"))(
+    "a session marker of the driver's own CLI does not count as a terminal, a terminal's marker does",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { query, state } = spawningQuery("read line; exit 0")
+          const configDir = tempDir()
+          const root = tempDir()
+          const driver = yield* makeClaudeDriver(
+            {
+              query,
+              executable: "bundled",
+              env: { PATH: process.env.PATH ?? "/usr/bin" },
+              profile: { id: "hpf_own", label: "Own", configDir },
+            },
+            { dataDir: makeDataDir(root) },
+          )
+          const scope = yield* Scope.make()
+          yield* driver
+            .openSession(makeSessionInput(join(root, "ws"), () => Effect.never, { mcp: [] }))
+            .pipe(Scope.provide(scope))
+          const procStartOf = (pid: number) => {
+            const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+            return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]
+          }
+          const writeMarker = (pid: number, entrypoint: string) => {
+            mkdirSync(join(configDir, "sessions"), { recursive: true })
+            writeFileSync(
+              join(configDir, "sessions", `${pid}.json`),
+              JSON.stringify({
+                pid,
+                procStart: procStartOf(pid),
+                sessionId: SESSION_ID,
+                kind: "interactive",
+                entrypoint,
+              }),
+            )
+          }
+          writeMarker(state.child!.pid!, "sdk-ts")
+          expect(yield* driver.sessionOpenInTerminal!(SESSION_ID)).toBe(false)
+          writeMarker(process.pid, "cli")
+          expect(yield* driver.sessionOpenInTerminal!(SESSION_ID)).toBe(true)
+          yield* Scope.close(scope, Exit.void)
+        }),
+      ),
+  )
 
   test("a CLI that ignores stdin EOF is SIGKILLed with its group after the close timeout", () =>
     run(

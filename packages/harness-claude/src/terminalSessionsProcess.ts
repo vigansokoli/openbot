@@ -164,7 +164,11 @@ const isRunning = async (pid: number, procStart: unknown): Promise<boolean> => {
   }
 }
 
-export const claudeSessionOpenInTerminal = async (configDir: string, sessionId: string): Promise<boolean> => {
+export const claudeSessionOpenInTerminal = async (
+  configDir: string,
+  sessionId: string,
+  ownPids: ReadonlySet<number> = new Set(),
+): Promise<boolean> => {
   const markers = join(configDir, "sessions")
   const names = await readdir(markers).catch((error: unknown) => {
     if (isAbsent(error)) return []
@@ -177,7 +181,8 @@ export const claudeSessionOpenInTerminal = async (configDir: string, sessionId: 
       .catch(() => undefined)
     if (typeof marker !== "object" || marker === null) continue
     const { sessionId: markedSession, pid, procStart } = marker as Record<string, unknown>
-    if (markedSession === sessionId && typeof pid === "number" && (await isRunning(pid, procStart))) return true
+    if (markedSession !== sessionId || typeof pid !== "number" || ownPids.has(pid)) continue
+    if (await isRunning(pid, procStart)) return true
   }
   return false
 }
