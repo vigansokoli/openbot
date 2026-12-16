@@ -79,6 +79,7 @@ describe("TerminalSessions.list", () => {
       },
       read: async () => undefined,
       model: async () => ({}),
+      openInCli: async () => false,
       version: async () => undefined,
     }
     const exit = await run(reader, [profile("default", CANONICAL), profile("work", `${WORK}/`)], (s) => s.list)
@@ -97,6 +98,7 @@ describe("TerminalSessions.list", () => {
       },
       read: async () => undefined,
       model: async () => ({}),
+      openInCli: async () => false,
       version: async () => undefined,
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.list)
@@ -123,6 +125,7 @@ describe("TerminalSessions.read", () => {
       list: async () => [],
       read: async (dir, id) => (dir === WORK && id === ID_C ? transcript : undefined),
       model: async () => ({}),
+      openInCli: async () => false,
       version: async (dir) => (dir === WORK ? "v1" : undefined),
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_C))
@@ -135,6 +138,7 @@ describe("TerminalSessions.read", () => {
         list: async () => [],
         read: async (dir) => (dir === newerIn ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")),
         model: async () => ({}),
+        openInCli: async () => false,
         version: async () => "v1",
       }
       const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
@@ -146,6 +150,7 @@ describe("TerminalSessions.read", () => {
       list: async () => [],
       read: async () => transcriptOf(ID_B, 1),
       model: async () => ({}),
+      openInCli: async () => false,
       version: async (dir) => {
         if (dir === CANONICAL) throw new Error("permission denied")
         return "v1"
@@ -163,6 +168,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_B, 1)
       },
       model: async () => ({}),
+      openInCli: async () => false,
       version: async () => "v1",
     }
     const exit = await run(reader, [profile("work", WORK)], (s) => s.read(ID_B))
@@ -179,6 +185,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_A, reads)
       },
       model: async () => ({}),
+      openInCli: async () => false,
       version: async (dir) => (dir === CANONICAL ? version : undefined),
     }
     const exit = await run(reader, [], (s) =>
@@ -205,6 +212,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_B, 200, "newer")
       },
       model: async () => ({}),
+      openInCli: async () => false,
       version: async () => "v1",
     }
     const exit = await run(reader, [profile("work", WORK)], (s) =>
@@ -227,6 +235,7 @@ describe("TerminalSessions.read", () => {
         return dir === WORK ? transcriptOf(ID_B, 200, "newer") : transcriptOf(ID_B, 100, "older")
       },
       model: async () => ({}),
+      openInCli: async () => false,
       version: async (dir) => (dir === WORK && !workHolds ? undefined : "v1"),
     }
     const exit = await run(reader, [profile("work", WORK)], (s) =>
@@ -252,6 +261,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_A, 1)
       },
       model: async () => ({}),
+      openInCli: async () => false,
       version: async (dir) => (dir === CANONICAL ? "v1" : undefined),
     }
     const exit = await run(reader, [], (s) =>
@@ -266,6 +276,7 @@ describe("TerminalSessions.read", () => {
       list: async () => [],
       read: async () => undefined,
       model: async () => ({}),
+      openInCli: async () => false,
       version: async () => undefined,
     }
     const exit = await run(reader, [], (s) => s.read(ID_A))
@@ -281,6 +292,7 @@ describe("TerminalSessions.read", () => {
         return transcriptOf(ID_A, 1)
       },
       model: async () => ({}),
+      openInCli: async () => false,
       version: async () => {
         calls++
         return "v1"
@@ -350,6 +362,7 @@ describe("continuing a terminal session in OpenBot", () => {
     }),
     version: async (dir) => (dir === holder ? "v1" : undefined),
     model: async () => lastReply,
+    openInCli: async () => false,
   })
 
   const continueWith = (
@@ -556,6 +569,9 @@ describe("sending a terminal session back to herdr", () => {
   } as unknown as Orchestrator["Service"])
   const repo = Layer.succeed(BotRepo, { list: Effect.sync(() => linked) } as unknown as BotRepo["Service"])
 
+  let cliHolds: "never" | "always" | "after open" | "a moment after open" = "after open"
+  let checksAfterOpen = 0
+  const opened = () => herdrCalls.some((call) => typeof call !== "string")
   const holder = (
     holderDir: string,
     withFolder = true,
@@ -569,6 +585,10 @@ describe("sending a terminal session back to herdr", () => {
     }),
     version: async (dir) => (dir === holderDir ? "v1" : undefined),
     model: async () => ({}),
+    openInCli: async () =>
+      cliHolds === "always" ||
+      (cliHolds === "after open" && opened()) ||
+      (cliHolds === "a moment after open" && opened() && ++checksAfterOpen > 2),
   })
 
   const openWith = (reader: TerminalSessionReader) => {
@@ -578,7 +598,9 @@ describe("sending a terminal session back to herdr", () => {
       openTerminalSessionInHerdr(ID_A).pipe(
         Effect.provide(
           Layer.mergeAll(
-            TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
+            TerminalSessionsLayer({ reader, home: HOME, cliStartWaitMs: 300 }).pipe(
+              Layer.provide(profilesLayer(profiles)),
+            ),
             herdrLayer,
             orchestrator,
             repo,
@@ -645,6 +667,33 @@ describe("sending a terminal session back to herdr", () => {
     linked = []
     expect(failureOf(busy)).toMatchObject({ _tag: "Conflict" })
     expect(Exit.isSuccess(idle)).toBe(true)
+  })
+
+  test("a session open in another terminal is not opened again", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    cliHolds = "always"
+    const exit = await openWith(holder(CANONICAL))
+    cliHolds = "after open"
+    expect(failureOf(exit)).toMatchObject({ _tag: "Conflict" })
+    expect(herdrCalls).toEqual([])
+  })
+
+  test("waits for Claude in the new tab to take the session", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    cliHolds = "a moment after open"
+    checksAfterOpen = 0
+    const exit = await openWith(holder(CANONICAL))
+    cliHolds = "after open"
+    expect(Exit.isSuccess(exit)).toBe(true)
+  })
+
+  test("waits until Claude in the new tab holds the session, and says so when it never does", async () => {
+    herdrTabs = { running: true, tabs: [] }
+    cliHolds = "never"
+    const exit = await openWith(holder(CANONICAL))
+    cliHolds = "after open"
+    expect(failureOf(exit)).toMatchObject({ _tag: "Unavailable" })
+    expect(herdrCalls).toHaveLength(1)
   })
 
   test("a session without a folder is refused", async () => {

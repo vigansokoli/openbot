@@ -33,6 +33,7 @@ export { bundledClaudeExecutable, type ClaudeSignInInput, startClaudeSignIn } fr
 export { openClaudeSession, type SessionDeps } from "./Session.ts"
 export { toTerminalItems, toTerminalSession } from "./terminalSessions.ts"
 export {
+  claudeSessionOpenInCli,
   listClaudeTerminalSessions,
   claudeTerminalSessionModel,
   claudeTerminalSessionVersion,

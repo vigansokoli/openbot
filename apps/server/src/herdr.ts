@@ -1,13 +1,11 @@
 import { type HerdrTab, type HerdrTabs, Unavailable } from "@openbot/contracts"
-import { Context, Duration, Effect, Layer, Schedule, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
 const ANSWER_TIMEOUT_MS = 3_000
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024
 const NEWLINE = 10
-const START_POLL = "250 millis"
-const START_WAIT_MS = 15_000
 const NOT_RUNNING: HerdrTabs = { running: false, tabs: [] }
 
 export const herdrSocketPath = (env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string =>
@@ -106,13 +104,9 @@ export interface HerdrShape {
 
 export class Herdr extends Context.Service<Herdr, HerdrShape>()("openbot/server/Herdr") {}
 
-export const HerdrLayer = (options?: {
-  readonly socketPath?: string
-  readonly startWaitMs?: number
-}): Layer.Layer<Herdr> =>
+export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.Layer<Herdr> =>
   Layer.sync(Herdr, () => {
     const socketPath = options?.socketPath ?? herdrSocketPath()
-    const startPolls = Math.ceil((options?.startWaitMs ?? START_WAIT_MS) / Duration.toMillis(START_POLL))
     const ask = <A>(method: string, params: object, decode: (result: unknown) => A) =>
       Effect.tryPromise({
         try: async () => decode(await askHerdr(socketPath, method, params)),
@@ -147,15 +141,6 @@ export const HerdrLayer = (options?: {
         for (const pane of holding) yield* ask("pane.close", { pane_id: pane.paneId }, anything)
       })
 
-    const sessionStarted = (paneId: string, sessionId: string) =>
-      claudePanes.pipe(
-        Effect.filterOrFail(
-          (panes) => panes.some((pane) => pane.paneId === paneId && pane.tab.sessionId === sessionId),
-          () => new Unavailable({ message: "Claude did not start in the new herdr tab, so OpenBot closed it." }),
-        ),
-        Effect.retry({ schedule: Schedule.spaced(START_POLL), times: startPolls }),
-      )
-
     const openSession = (input: HerdrOpenInput) =>
       Effect.gen(function* () {
         const created = yield* ask(
@@ -169,8 +154,9 @@ export const HerdrLayer = (options?: {
           { pane_id: paneId, text: `claude --resume ${input.sessionId}`, keys: ["Enter"] },
           anything,
         ).pipe(
-          Effect.andThen(sessionStarted(paneId, input.sessionId)),
-          Effect.onError(() => Effect.ignore(ask("pane.close", { pane_id: paneId }, anything))),
+          Effect.catch((error) =>
+            Effect.andThen(Effect.ignore(ask("pane.close", { pane_id: paneId }, anything)), Effect.fail(error)),
+          ),
         )
       })
 

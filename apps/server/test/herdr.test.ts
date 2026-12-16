@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { Cause, Effect, Exit, Option } from "effect"
+import { Cause, Effect, Exit, Fiber, Option } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -102,24 +102,8 @@ const rawHerdr = (parts: ReadonlyArray<Uint8Array>) => {
   return socketPath
 }
 
-const opening = (listingsBeforeClaude: number | undefined) => {
-  let typed = false
-  let listings = 0
-  return (request: Request): Answer | undefined => {
-    if (request.method === "pane.send_input") typed = true
-    if (
-      request.method === "pane.list" &&
-      typed &&
-      listingsBeforeClaude !== undefined &&
-      listings++ >= listingsBeforeClaude
-    )
-      return { result: { type: "pane_list", panes: [...PANES, claudePane("w1:p9", "w1:t9", SESSION_A)] } }
-    return listing(request)
-  }
-}
-
 const withHerdr = <A, E>(socketPath: string, use: Effect.Effect<A, E, Herdr>) =>
-  Effect.runPromiseExit(use.pipe(Effect.provide(HerdrLayer({ socketPath, startWaitMs: 300 }))))
+  Effect.runPromiseExit(use.pipe(Effect.provide(HerdrLayer({ socketPath }))))
 
 const errorOf = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
@@ -214,11 +198,11 @@ describe("opening a session in herdr", () => {
       ),
     )
 
-  test("creates a focused tab in the folder, types the resume command, and waits for Claude to hold the session", async () => {
-    const herdr = fakeHerdr(opening(0))
+  test("creates a focused tab in the folder, then types the resume command into its pane", async () => {
+    const herdr = fakeHerdr(listing)
     const exit = await open(herdr.socketPath)
     expect(Exit.isSuccess(exit)).toBe(true)
-    expect(herdr.requests.slice(0, 2)).toEqual([
+    expect(herdr.requests).toEqual([
       {
         method: "tab.create",
         params: { cwd: "/home/maya/src/app", label: "Fix it", env: { A: "b" }, focus: true },
@@ -228,21 +212,6 @@ describe("opening a session in herdr", () => {
         params: { pane_id: "w1:p9", text: `claude --resume ${SESSION_A}`, keys: ["Enter"] },
       },
     ])
-    expect(herdr.requests.some((r) => r.method === "pane.close")).toBe(false)
-  })
-
-  test("Claude that takes the session a moment later is waited for", async () => {
-    const herdr = fakeHerdr(opening(1))
-    const exit = await open(herdr.socketPath)
-    expect(Exit.isSuccess(exit)).toBe(true)
-    expect(herdr.requests.some((r) => r.method === "pane.close")).toBe(false)
-  })
-
-  test("a tab where Claude never takes the session is closed again", async () => {
-    const herdr = fakeHerdr(opening(undefined))
-    const exit = await open(herdr.socketPath)
-    expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable" })
-    expect(herdr.requests.filter((r) => r.method === "pane.close").map((r) => r.params)).toEqual([{ pane_id: "w1:p9" }])
   })
 
   test("a tab that cannot take the command is closed again", async () => {
@@ -252,6 +221,19 @@ describe("opening a session in herdr", () => {
     const exit = await open(herdr.socketPath)
     expect(errorOf(exit)).toMatchObject({ _tag: "Unavailable" })
     expect(herdr.requests.filter((r) => r.method === "pane.close").map((r) => r.params)).toEqual([{ pane_id: "w1:p9" }])
+  })
+
+  test("a request stopped while the command is typed leaves the tab open", async () => {
+    const herdr = fakeHerdr((request) => (request.method === "pane.send_input" ? undefined : listing(request)))
+    const fiber = Effect.runFork(
+      Effect.flatMap(Herdr, (h) => h.openSession({ sessionId: SESSION_A, cwd: "/x", label: "x", env: {} })).pipe(
+        Effect.provide(HerdrLayer({ socketPath: herdr.socketPath })),
+      ),
+    )
+    while (!herdr.requests.some((r) => r.method === "pane.send_input")) await Bun.sleep(5)
+    await Effect.runPromise(Fiber.interrupt(fiber))
+    await Bun.sleep(50)
+    expect(herdr.requests.map((r) => r.method)).toEqual(["tab.create", "pane.send_input"])
   })
 
   test("a tab herdr does not create gets no input", async () => {

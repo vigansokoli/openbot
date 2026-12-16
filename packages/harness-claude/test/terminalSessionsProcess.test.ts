@@ -7,6 +7,7 @@ import { Effect } from "effect"
 import { makeClaudeDriver } from "../src/Driver.ts"
 import { tempDir } from "./support.ts"
 import {
+  claudeSessionOpenInCli,
   claudeSessionOpenInTerminal,
   claudeTerminalSessionModel,
   claudeTerminalSessionVersion,
@@ -241,6 +242,25 @@ describe("a session open in a terminal", () => {
     expect(await claudeSessionOpenInTerminal(live, ID_A)).toBe(true)
     expect(await claudeSessionOpenInTerminal(live, ID_B)).toBe(false)
   })
+
+  test.skipIf(!existsSync("/proc/self/stat"))(
+    "only a Claude started from a command line counts as open in a CLI",
+    async () => {
+      const marker = (entrypoint?: string) =>
+        withMarker({
+          pid: process.pid,
+          procStart: ownStart(),
+          sessionId: ID_A,
+          kind: "interactive",
+          ...(entrypoint ? { entrypoint } : {}),
+        })
+      expect(await claudeSessionOpenInCli(marker("cli"), ID_A)).toBe(true)
+      expect(await claudeSessionOpenInCli(marker(), ID_A)).toBe(true)
+      expect(await claudeSessionOpenInCli(marker("sdk-ts"), ID_A)).toBe(false)
+      expect(await claudeSessionOpenInTerminal(marker("sdk-ts"), ID_A)).toBe(true)
+      expect(await claudeSessionOpenInCli(marker("cli"), ID_B)).toBe(false)
+    },
+  )
 
   test("a Claude process that OpenBot started itself does not count, any other live one does", async () => {
     const held = (entrypoint: string) =>

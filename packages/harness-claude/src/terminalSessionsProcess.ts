@@ -164,16 +164,17 @@ const isRunning = async (pid: number, procStart: unknown): Promise<boolean> => {
   }
 }
 
-export const claudeSessionOpenInTerminal = async (
+const runningHolders = async (
   configDir: string,
   sessionId: string,
   ownPids: ReadonlySet<number> = new Set(),
-): Promise<boolean> => {
+): Promise<Array<Record<string, unknown>>> => {
   const markers = join(configDir, "sessions")
   const names = await readdir(markers).catch((error: unknown) => {
     if (isAbsent(error)) return []
     throw error
   })
+  const holders: Array<Record<string, unknown>> = []
   for (const name of names) {
     if (!name.endsWith(".json")) continue
     const marker: unknown = await readFile(join(markers, name), "utf8")
@@ -182,7 +183,18 @@ export const claudeSessionOpenInTerminal = async (
     if (typeof marker !== "object" || marker === null) continue
     const { sessionId: markedSession, pid, procStart } = marker as Record<string, unknown>
     if (markedSession !== sessionId || typeof pid !== "number" || ownPids.has(pid)) continue
-    if (await isRunning(pid, procStart)) return true
+    if (await isRunning(pid, procStart)) holders.push(marker as Record<string, unknown>)
   }
-  return false
+  return holders
 }
+
+export const claudeSessionOpenInTerminal = async (
+  configDir: string,
+  sessionId: string,
+  ownPids: ReadonlySet<number> = new Set(),
+): Promise<boolean> => (await runningHolders(configDir, sessionId, ownPids)).length > 0
+
+export const claudeSessionOpenInCli = async (configDir: string, sessionId: string): Promise<boolean> =>
+  (await runningHolders(configDir, sessionId)).some(
+    ({ entrypoint }) => typeof entrypoint !== "string" || !PROGRAMMATIC_ENTRYPOINTS.has(entrypoint),
+  )
