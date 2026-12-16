@@ -19,6 +19,7 @@ import {
   type TerminalSessionModel,
 } from "@openbot/harness-claude"
 import { Context, Duration, Effect, Layer, Schedule, Semaphore } from "effect"
+import { stat } from "node:fs/promises"
 import { resolve } from "node:path"
 import { Herdr } from "./herdr.ts"
 import { HarnessProfiles } from "./profiles.ts"
@@ -41,6 +42,7 @@ export interface TerminalSessionReader {
   readonly model: (configDir: string, sessionId: string) => Promise<TerminalSessionModel>
   readonly openInTerminal: (configDir: string, sessionId: string) => Promise<boolean>
   readonly openInCli: (configDir: string, sessionId: string) => Promise<boolean>
+  readonly isFolder: (path: string) => Promise<boolean>
 }
 
 const liveReader: TerminalSessionReader = {
@@ -50,6 +52,11 @@ const liveReader: TerminalSessionReader = {
   model: claudeTerminalSessionModel,
   openInTerminal: claudeSessionOpenInTerminal,
   openInCli: claudeSessionOpenInCli,
+  isFolder: (path) =>
+    stat(path).then(
+      (found) => found.isDirectory(),
+      () => false,
+    ),
 }
 
 interface HeldCopy {
@@ -80,6 +87,7 @@ export interface TerminalSessionsShape {
   readonly oneMoveAtATime: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly claudeEnv: (configDir: string) => Readonly<Record<string, string>>
   readonly isOpen: (configDir: string, sessionId: string) => Effect.Effect<boolean, Unavailable>
+  readonly isFolder: (path: string) => Effect.Effect<boolean>
   readonly untilOpenInCli: (configDir: string, sessionId: string) => Effect.Effect<void, Unavailable>
 }
 
@@ -255,6 +263,7 @@ export const TerminalSessionsLayer = (options?: {
         oneMoveAtATime: moveLock.withPermit,
         claudeEnv,
         isOpen,
+        isFolder: (path: string) => Effect.promise(() => reader.isFolder(path)),
         untilOpenInCli,
       }
     }),
@@ -269,6 +278,15 @@ export const continueTerminalSession = (sessionId: string, options?: { readonly 
         options?.closeHerdrTab === true ? Effect.flatMap(Herdr, (herdr) => herdr.closeSession(sessionId)) : Effect.void,
       ),
     ),
+  )
+
+const refuseOpenBotFolder = (cwd: string) =>
+  Effect.flatMap(DataDir, ({ root }) =>
+    isInsideWorkspace(root, cwd)
+      ? Effect.fail(
+          new InvalidInput({ message: "This session ran inside OpenBot's data folder, so a Bot started it." }),
+        )
+      : Effect.void,
   )
 
 const linkedBotOf = (sessionId: string) =>
@@ -294,8 +312,7 @@ const linkTerminalSession = <R>(
     const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
     const { cwd, title } = transcript.session
     if (cwd === undefined) return yield* new InvalidInput({ message: "This session has no folder to continue in." })
-    if (isInsideWorkspace((yield* DataDir).root, cwd))
-      return yield* new InvalidInput({ message: "This session ran inside OpenBot's data folder, so a Bot started it." })
+    yield* refuseOpenBotFolder(cwd)
     const account = (yield* profiles.list("claude")).find(
       (profile) => profile.configDir !== undefined && resolve(profile.configDir) === configDir,
     )
@@ -324,6 +341,9 @@ export const openTerminalSessionInHerdr = (sessionId: string) =>
         const { configDir, transcript } = yield* terminalSessions.locate(sessionId)
         const { cwd, title } = transcript.session
         if (cwd === undefined) return yield* new InvalidInput({ message: "This session has no folder to open in." })
+        yield* refuseOpenBotFolder(cwd)
+        if (!(yield* terminalSessions.isFolder(cwd)))
+          return yield* new InvalidInput({ message: `The session's folder ${cwd} no longer exists.` })
         const { running, tabs } = yield* herdr.tabs
         if (!running) return yield* new Unavailable({ message: "herdr is not running on this computer." })
         if (tabs.some((tab) => tab.sessionId === sessionId))

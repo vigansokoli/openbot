@@ -178,6 +178,16 @@ describe("closing a session in herdr", () => {
     ])
   })
 
+  test("a herdr that no longer answers has nothing to close", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "herdr-test-"))
+    folders.push(folder)
+    const exit = await withHerdr(
+      join(folder, "missing.sock"),
+      Effect.flatMap(Herdr, (h) => h.closeSession(SESSION_A)),
+    )
+    expect(Exit.isSuccess(exit)).toBe(true)
+  })
+
   test("a refused close is an Unavailable error", async () => {
     const herdr = fakeHerdr((request) =>
       request.method === "pane.close" ? { error: { code: "pane_not_found", message: "gone" } } : listing(request),

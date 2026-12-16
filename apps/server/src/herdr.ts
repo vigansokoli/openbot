@@ -138,7 +138,8 @@ export const HerdrLayer = (options?: { readonly socketPath?: string }): Layer.La
 
     const closeSession = (sessionId: string) =>
       Effect.gen(function* () {
-        const holding = (yield* claudePanes).filter((pane) => pane.tab.sessionId === sessionId)
+        const panes = yield* claudePanes.pipe(Effect.orElseSucceed((): ReadonlyArray<ClaudePane> => []))
+        const holding = panes.filter((pane) => pane.tab.sessionId === sessionId)
         for (const pane of holding) yield* ask("pane.close", { pane_id: pane.paneId }, anything)
       })
 
