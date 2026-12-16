@@ -204,18 +204,16 @@ export const claudeSessionOpenInTerminal = async (
   ownPids: ReadonlySet<number> = new Set(),
 ): Promise<boolean> => (await runningHolders(configDir, sessionId, ownPids)).length > 0
 
-export const openClaudeSessionIds = async (
-  configDir: string,
-  ownPids: ReadonlySet<number>,
-): Promise<ReadonlySet<string>> => {
+const startedFromACommandLine = ({ entrypoint }: SessionMarker): boolean =>
+  typeof entrypoint !== "string" || !PROGRAMMATIC_ENTRYPOINTS.has(entrypoint)
+
+export const claudeSessionOpenInCli = async (configDir: string, sessionId: string): Promise<boolean> =>
+  (await runningHolders(configDir, sessionId)).some(startedFromACommandLine)
+
+export const claudeSessionIdsOpenInCli = async (configDir: string): Promise<ReadonlySet<string>> => {
   const held = await runningMarkers(
     configDir,
-    (marker) => typeof marker.sessionId === "string" && !ownPids.has(marker.pid),
+    (marker) => typeof marker.sessionId === "string" && startedFromACommandLine(marker),
   )
   return new Set(held.map((marker) => String(marker.sessionId)))
 }
-
-export const claudeSessionOpenInCli = async (configDir: string, sessionId: string): Promise<boolean> =>
-  (await runningHolders(configDir, sessionId)).some(
-    ({ entrypoint }) => typeof entrypoint !== "string" || !PROGRAMMATIC_ENTRYPOINTS.has(entrypoint),
-  )

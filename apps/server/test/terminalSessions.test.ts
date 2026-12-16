@@ -11,7 +11,7 @@ import {
   type TerminalSession,
   type TerminalTranscript,
 } from "@openbot/contracts"
-import { BotRepo, BotService, CurrentProfile, DataDir, ProcessLedger, RepoError } from "@openbot/core"
+import { BotRepo, BotService, CurrentProfile, DataDir } from "@openbot/core"
 import type { TerminalSessionModel } from "@openbot/harness-claude"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { Herdr, type HerdrOpenInput } from "../src/herdr.ts"
@@ -57,27 +57,15 @@ const profilesLayer = (profiles: ReadonlyArray<HarnessProfile>) =>
     status: unused,
   })
 
-const ledgerListing = (list: ProcessLedger["Service"]["list"]) =>
-  Layer.succeed(ProcessLedger, { list, record: unused, remove: unused, clear: unused() })
-
-const ledgerOf = (pids: ReadonlyArray<number>) =>
-  ledgerListing(Effect.succeed(pids.map((pid) => ({ pid, pgid: pid, kind: "claude", startedAt: 0 }))))
-
-const sessionsDeps = (profiles: ReadonlyArray<HarnessProfile>, ledger = ledgerOf([])) =>
-  Layer.merge(profilesLayer(profiles), ledger)
-
 const run = <A, E>(
   reader: TerminalSessionReader,
   profiles: ReadonlyArray<HarnessProfile>,
   use: (service: TerminalSessionsShape) => Effect.Effect<A, E>,
-  ledger = ledgerOf([]),
 ) =>
   Effect.runPromiseExit(
     Effect.gen(function* () {
       return yield* use(yield* TerminalSessions)
-    }).pipe(
-      Effect.provide(TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(sessionsDeps(profiles, ledger)))),
-    ),
+    }).pipe(Effect.provide(TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))))),
   )
 
 describe("TerminalSessions.list", () => {
@@ -93,7 +81,7 @@ describe("TerminalSessions.list", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async () => undefined,
     }
@@ -115,7 +103,7 @@ describe("TerminalSessions.list", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async () => undefined,
     }
@@ -123,15 +111,14 @@ describe("TerminalSessions.list", () => {
     expect(Exit.isSuccess(exit) && exit.value.map((s) => s.id)).toEqual([ID_A])
   })
 
-  const markingReader = (open: Record<string, ReadonlyArray<string>>, asked: Array<unknown> = []) =>
+  const markingReader = (open: Record<string, ReadonlyArray<string>>) =>
     ({
       list: async (dir) => (dir === CANONICAL ? [session(ID_A, 300), session(ID_B, 200)] : [session(ID_C, 100)]),
       read: async () => undefined,
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async (dir, ownPids) => {
-        asked.push([dir, [...ownPids]])
+      openInCliSessions: async (dir) => {
         if (open[dir] === undefined) throw new Error("markers folder locked")
         return new Set(open[dir])
       },
@@ -142,21 +129,17 @@ describe("TerminalSessions.list", () => {
   const openOf = (exit: Exit.Exit<ReadonlyArray<TerminalSession>, unknown>) =>
     Exit.isSuccess(exit) ? exit.value.map((s) => [s.id, s.openInTerminal === true]) : undefined
 
-  test("marks every session a live Claude holds in any account, without OpenBot's own Claude processes", async () => {
-    const asked: Array<unknown> = []
+  test("marks every session that a Claude in a terminal holds, in any account", async () => {
     const exit = await run(
-      markingReader({ [CANONICAL]: [ID_B], [WORK]: [ID_C, ID_A] }, asked),
+      markingReader({ [CANONICAL]: [ID_B], [WORK]: [ID_C, ID_A] }),
       [profile("work", WORK)],
       (s) => s.list,
-      ledgerOf([41, 42]),
     )
     expect(openOf(exit)).toEqual([
       [ID_A, true],
       [ID_B, true],
       [ID_C, true],
     ])
-    expect(asked).toContainEqual([CANONICAL, [41, 42]])
-    expect(asked).toContainEqual([WORK, [41, 42]])
     const unmarked = await run(
       markingReader({ [CANONICAL]: [], [WORK]: [ID_C] }),
       [profile("work", WORK)],
@@ -177,25 +160,6 @@ describe("TerminalSessions.list", () => {
       [ID_B, false],
       [ID_C, true],
     ])
-  })
-
-  test("without OpenBot's own Claude processes the list marks nothing, so a linked bot never shows as a terminal", async () => {
-    const asked: Array<unknown> = []
-    const brokenLedger = ledgerListing(
-      Effect.fail(new RepoError({ op: "ProcessLedger.list", message: "database is locked" })),
-    )
-    const exit = await run(
-      markingReader({ [CANONICAL]: [ID_A], [WORK]: [ID_C] }, asked),
-      [profile("work", WORK)],
-      (s) => s.list,
-      brokenLedger,
-    )
-    expect(openOf(exit)).toEqual([
-      [ID_A, false],
-      [ID_B, false],
-      [ID_C, false],
-    ])
-    expect(asked).toEqual([])
   })
 })
 
@@ -220,7 +184,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async (dir) => (dir === WORK ? "v1" : undefined),
     }
@@ -236,7 +200,7 @@ describe("TerminalSessions.read", () => {
         model: async () => ({}),
         openInTerminal: async () => false,
         openInCli: async () => false,
-        openSessions: async () => new Set(),
+        openInCliSessions: async () => new Set(),
         isFolder: async () => true,
         version: async () => "v1",
       }
@@ -251,7 +215,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async (dir) => {
         if (dir === CANONICAL) throw new Error("permission denied")
@@ -272,7 +236,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async () => "v1",
     }
@@ -292,7 +256,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async (dir) => (dir === CANONICAL ? version : undefined),
     }
@@ -322,7 +286,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async () => "v1",
     }
@@ -348,7 +312,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async (dir) => (dir === WORK && !workHolds ? undefined : "v1"),
     }
@@ -377,7 +341,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async (dir) => (dir === CANONICAL ? "v1" : undefined),
     }
@@ -395,7 +359,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async () => undefined,
     }
@@ -414,7 +378,7 @@ describe("TerminalSessions.read", () => {
       model: async () => ({}),
       openInTerminal: async () => false,
       openInCli: async () => false,
-      openSessions: async () => new Set(),
+      openInCliSessions: async () => new Set(),
       isFolder: async () => true,
       version: async () => {
         calls++
@@ -487,7 +451,7 @@ describe("continuing a terminal session in OpenBot", () => {
     model: async () => lastReply,
     openInTerminal: async () => false,
     openInCli: async () => false,
-    openSessions: async () => new Set(),
+    openInCliSessions: async () => new Set(),
     isFolder: async () => true,
   })
 
@@ -500,7 +464,7 @@ describe("continuing a terminal session in OpenBot", () => {
       continueTerminalSession(ID_A, options).pipe(
         Effect.provide(
           Layer.mergeAll(
-            TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(sessionsDeps(profiles))),
+            TerminalSessionsLayer({ reader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
             profilesLayer(profiles),
             botsLayer,
             everyProfileBots,
@@ -586,7 +550,7 @@ describe("continuing a terminal session in OpenBot", () => {
       Effect.all([continueTerminalSession(ID_A), continueTerminalSession(ID_A)], { concurrency: "unbounded" }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            TerminalSessionsLayer({ reader: slowReader, home: HOME }).pipe(Layer.provide(sessionsDeps(profiles))),
+            TerminalSessionsLayer({ reader: slowReader, home: HOME }).pipe(Layer.provide(profilesLayer(profiles))),
             profilesLayer(profiles),
             linkingBots,
             everyProfileBots,
@@ -710,7 +674,7 @@ describe("sending a terminal session back to herdr", () => {
       cliHolds === "always" ||
       (cliHolds === "after open" && opened()) ||
       (cliHolds === "a moment after open" && opened() && ++checksAfterOpen > 2),
-    openSessions: async () => new Set(),
+    openInCliSessions: async () => new Set(),
     isFolder: async (path) => path === "/home/maya/src/app",
   })
 
@@ -722,7 +686,7 @@ describe("sending a terminal session back to herdr", () => {
         Effect.provide(
           Layer.mergeAll(
             TerminalSessionsLayer({ reader, home: HOME, cliStartWaitMs: 300 }).pipe(
-              Layer.provide(sessionsDeps(profiles)),
+              Layer.provide(profilesLayer(profiles)),
             ),
             herdrLayer,
           ),
